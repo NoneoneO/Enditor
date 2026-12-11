@@ -1,0 +1,472 @@
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { attachGlobalKeybindings, loadKeybindings } from "@/commands/keybindings";
+import { registerCommand } from "@/commands/registry";
+import { CodeEditor } from "@/components/CodeEditor";
+import { CommandPalette } from "@/components/CommandPalette";
+import { DiffEditor } from "@/components/DiffEditor";
+import { ExplorerPanel } from "@/components/ExplorerPanel";
+import { MediaViewer } from "@/components/MediaViewer";
+import { NotesPanel } from "@/components/NotesPanel";
+import { StatusBar } from "@/components/StatusBar";
+import { TitleBar } from "@/components/TitleBar";
+import { Toolbar } from "@/components/Toolbar";
+import { editorActions } from "@/editor/editorActions";
+import { publishDiagnostics } from "@/editor/lspBridge";
+import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
+import { useExplorerStore } from "@/stores/explorerStore";
+import { useNotesStore } from "@/stores/notesStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useWorkspaceStore } from "@/stores/workspaceStore";
+import type { LspDiagnostic } from "@/types";
+
+export function App() {
+  const {
+    tabs,
+    activeTabId,
+    leftPanelOpen,
+    rightPanelOpen,
+    leftWidth,
+    rightWidth,
+    initSession,
+    createUntitledTab,
+    openFilePath,
+    openNoteTab,
+    openDiffTab,
+    toggleDiffUnified,
+    updateDiffSide,
+    saveDiffSide,
+    updateTabContent,
+    saveTabById,
+    saveActiveTab,
+    requestCloseTab,
+    cancelCloseTab,
+    closeTab,
+    pendingCloseTabId,
+    toggleActiveViewMode,
+    resolveExternalConflict,
+    toggleLeftPanel,
+    toggleRightPanel,
+    setLeftWidth,
+    setRightWidth,
+    setCursorInfo,
+    setCommandPaletteOpen,
+  } = useWorkspaceStore();
+
+  const { settings, loadSettings, updateSettings, toggleTheme } = useSettingsStore();
+  const { initExplorer, openWorkspaceFolder, refreshDir, refreshRecentFiles, rootDir } =
+    useExplorerStore();
+  const { loadNotes, createNote, updateNoteContent, markRemindersTriggered } = useNotesStore();
+
+  const [isPortable, setIsPortable] = useState(false);
+
+  // Register unified command palette + shortcut commands
+  useEffect(() => {
+    registerCommand({
+      id: "file.new",
+      category: "文件",
+      label: "新建空白标签",
+      run: () => createUntitledTab(),
+    });
+    registerCommand({
+      id: "file.open",
+      category: "文件",
+      label: "打开本地文件...",
+      run: async () => {
+        const files = await tauriApi.pickOpenFiles();
+        for (const f of files) {
+          await openFilePath(f);
+        }
+        await refreshRecentFiles();
+      },
+    });
+    registerCommand({
+      id: "file.openFolder",
+      category: "文件",
+      label: "打开工作区文件夹...",
+      run: () => openWorkspaceFolder(),
+    });
+    registerCommand({
+      id: "file.save",
+      category: "文件",
+      label: "保存当前文件",
+      run: () => saveActiveTab(),
+    });
+    registerCommand({
+      id: "tab.closeActive",
+      category: "标签",
+      label: "关闭当前标签",
+      run: () => {
+        const cur = useWorkspaceStore.getState().activeTabId;
+        if (cur) requestCloseTab(cur);
+      },
+    });
+    registerCommand({
+      id: "view.toggleExplorer",
+      category: "视图",
+      label: "显示/收起左侧文件夹面板",
+      run: () => toggleLeftPanel(),
+    });
+    registerCommand({
+      id: "view.toggleNotes",
+      category: "视图",
+      label: "显示/收起右侧便签面板",
+      run: () => toggleRightPanel(),
+    });
+    registerCommand({
+      id: "view.toggleToolbar",
+      category: "视图",
+      label: "显示/隐藏顶部工具栏",
+      run: () =>
+        updateSettings({ showToolbar: !useSettingsStore.getState().settings.showToolbar }),
+    });
+    registerCommand({
+      id: "view.toggleTheme",
+      category: "视图",
+      label: "切换亮色/暗色主题",
+      run: () => toggleTheme(),
+    });
+    registerCommand({
+      id: "explorer.toggleRecent",
+      category: "文件夹",
+      label: "开启/关闭历史文件功能",
+      run: () =>
+        updateSettings({
+          recentFilesEnabled: !useSettingsStore.getState().settings.recentFilesEnabled,
+        }),
+    });
+    registerCommand({
+      id: "app.toggleTray",
+      category: "系统",
+      label: "开启/关闭关闭时最小化到托盘常驻",
+      run: () =>
+        updateSettings({
+          minimizeToTray: !useSettingsStore.getState().settings.minimizeToTray,
+        }),
+    });
+    registerCommand({
+      id: "app.commandPalette",
+      category: "系统",
+      label: "打开命令面板",
+      run: () => setCommandPaletteOpen(true),
+    });
+    registerCommand({
+      id: "editor.toggleMarkdownMode",
+      category: "编辑",
+      label: "切换 Markdown 所见即所得 / 源码模式",
+      run: () => toggleActiveViewMode(),
+    });
+    registerCommand({
+      id: "editor.search",
+      category: "编辑",
+      label: "查找与替换",
+      run: () => editorActions.openSearch(),
+    });
+    registerCommand({
+      id: "note.create",
+      category: "便签",
+      label: "新建便签并在主面板编辑",
+      run: async () => {
+        const doc = await createNote();
+        if (doc) openNoteTab(doc.id, doc.title, doc.content);
+      },
+    });
+    registerCommand({
+      id: "diff.pickFile",
+      category: "对比",
+      label: "选择文件进行对比 (Diff)...",
+      run: async () => {
+        const state = useWorkspaceStore.getState();
+        const active = state.tabs.find((t) => t.id === state.activeTabId);
+        if (!active || active.kind === "image" || active.kind === "pdf") return;
+        const picked = await tauriApi.pickSingleFile(active.filePath || undefined);
+        if (!picked) return;
+        const other = await tauriApi.openFile(picked);
+        openDiffTab(`DIFF // ${active.title} vs ${other.title}`, {
+          leftTitle: other.title,
+          rightTitle: active.title,
+          leftContent: other.content,
+          rightContent: active.content,
+          leftPath: other.path,
+          rightPath: active.filePath,
+          leftEncoding: other.encoding,
+          rightEncoding: active.encoding,
+          leftLineEnding: other.lineEnding,
+          rightLineEnding: active.lineEnding,
+          unified: false,
+        });
+      },
+    });
+    registerCommand({
+      id: "diff.withDisk",
+      category: "对比",
+      label: "当前内容与磁盘原文件对比 (Diff)",
+      run: async () => {
+        const state = useWorkspaceStore.getState();
+        const active = state.tabs.find((t) => t.id === state.activeTabId);
+        if (!active?.filePath || active.kind !== "file") return;
+        const disk = await tauriApi.openFile(active.filePath, active.encoding);
+        openDiffTab(`DIFF // ${active.title}`, {
+          leftTitle: `${active.title} (磁盘原文件)`,
+          rightTitle: `${active.title} (当前缓冲)`,
+          leftContent: disk.content,
+          rightContent: active.content,
+          leftPath: active.filePath,
+          rightPath: active.filePath,
+          leftEncoding: disk.encoding,
+          rightEncoding: active.encoding,
+          leftLineEnding: disk.lineEnding,
+          rightLineEnding: active.lineEnding,
+          unified: false,
+        });
+      },
+    });
+    registerCommand({
+      id: "diff.withClipboard",
+      category: "对比",
+      label: "当前内容与剪贴板对比 (Diff)",
+      run: async () => {
+        const state = useWorkspaceStore.getState();
+        const active = state.tabs.find((t) => t.id === state.activeTabId);
+        if (!active) return;
+        const clip = await navigator.clipboard.readText().catch(() => "");
+        openDiffTab(`DIFF // ${active.title} vs 剪贴板`, {
+          leftTitle: active.title,
+          rightTitle: "剪贴板",
+          leftContent: active.content,
+          rightContent: clip,
+          unified: false,
+        });
+      },
+    });
+    registerCommand({
+      id: "lsp.restartYaml",
+      category: "LSP",
+      label: "重启 YAML 语言服务器",
+      run: () => tauriApi.lspRestart("yaml"),
+    });
+  }, []);
+
+  // Boot sequence + Tauri event listeners
+  useEffect(() => {
+    let cleanupKeys: (() => void) | undefined;
+    const unlisteners: Array<() => void> = [];
+
+    void (async () => {
+      await loadSettings();
+      await loadKeybindings();
+      cleanupKeys = attachGlobalKeybindings();
+
+      const wsState = await initSession();
+      await initExplorer(wsState);
+      await loadNotes();
+
+      if (isTauriRuntime()) {
+        const info = await tauriApi.getAppInfo().catch(() => null);
+        if (info) setIsPortable(info.isPortable);
+
+        unlisteners.push(
+          await listen<string[]>("app://open-files", async (event) => {
+            for (const p of event.payload) {
+              await openFilePath(p);
+            }
+            await refreshRecentFiles();
+          })
+        );
+
+        unlisteners.push(
+          await listen<string[]>("notes://reminder-triggered", (event) => {
+            markRemindersTriggered(event.payload);
+          })
+        );
+
+        unlisteners.push(
+          await listen<{ language: string; params: { uri: string; diagnostics: LspDiagnostic[] } }>(
+            "lsp://diagnostics",
+            (event) => {
+              if (event.payload?.params?.uri) {
+                publishDiagnostics(
+                  event.payload.params.uri,
+                  event.payload.params.diagnostics || []
+                );
+              }
+            }
+          )
+        );
+
+        unlisteners.push(
+          await listen<string[]>("fs://workspace-changed", () => {
+            const curRoot = useExplorerStore.getState().rootDir;
+            if (curRoot) void refreshDir(curRoot);
+          })
+        );
+      }
+    })();
+
+    return () => {
+      cleanupKeys?.();
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [rootDir]);
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  const startResize = (side: "left" | "right", startX: number) => {
+    const startW = side === "left" ? leftWidth : rightWidth;
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - startX;
+      if (side === "left") setLeftWidth(startW + delta);
+      else setRightWidth(startW - delta);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div className="app-shell">
+      <TitleBar />
+      {settings.showToolbar && <Toolbar />}
+
+      <div className="main-body">
+        {leftPanelOpen && (
+          <>
+            <ExplorerPanel width={leftWidth} />
+            <div
+              className="resizer"
+              onMouseDown={(e) => startResize("left", e.clientX)}
+            />
+          </>
+        )}
+
+        <main className="editor-center">
+          {activeTab?.externalChanged && (
+            <div className="banner-bar">
+              <span>▲ 检测到磁盘原文件已被外部程序修改，当前展示的是未保存草稿</span>
+              <div className="banner-actions">
+                <button
+                  className="ghost-btn"
+                  onClick={() => void resolveExternalConflict(activeTab.id, "diff")}
+                >
+                  查看差异 (Diff)
+                </button>
+                <button
+                  className="ghost-btn"
+                  onClick={() => void resolveExternalConflict(activeTab.id, "reload")}
+                >
+                  重载磁盘文件
+                </button>
+                <button
+                  className="solid-btn"
+                  onClick={() => void resolveExternalConflict(activeTab.id, "keep")}
+                >
+                  保留当前草稿
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab?.isLargeFile && (
+            <div className="banner-bar">
+              <span>■ 大文件高速模式：已自动关闭所见即所得渲染、自动换行与 LSP 诊断</span>
+            </div>
+          )}
+
+          {activeTab && activeTab.kind === "diff" && activeTab.diff ? (
+            <DiffEditor
+              tabId={activeTab.id}
+              diff={activeTab.diff}
+              onToggleUnified={() => toggleDiffUnified(activeTab.id)}
+              onChangeLeft={(c) => updateDiffSide(activeTab.id, "left", c)}
+              onChangeRight={(c) => updateDiffSide(activeTab.id, "right", c)}
+              onSaveSide={(side) => void saveDiffSide(activeTab.id, side)}
+            />
+          ) : activeTab &&
+            (activeTab.kind === "image" || activeTab.kind === "pdf") &&
+            activeTab.filePath ? (
+            <MediaViewer
+              kind={activeTab.kind}
+              filePath={activeTab.filePath}
+              title={activeTab.title}
+            />
+          ) : activeTab ? (
+            <CodeEditor
+              tab={activeTab}
+              fontSize={settings.fontSize}
+              fontFamily={settings.fontFamily}
+              tabSize={settings.tabSize}
+              wordWrap={settings.wordWrap}
+              onZoomStep={(delta) => {
+                const nextSize = Math.max(10, Math.min(32, settings.fontSize + delta));
+                if (nextSize !== settings.fontSize) {
+                  void useSettingsStore.getState().updateSettings({ fontSize: nextSize });
+                }
+              }}
+              onChange={(content) => {
+                updateTabContent(activeTab.id, content);
+                if (activeTab.kind === "note" && activeTab.filePath) {
+                  void updateNoteContent(activeTab.filePath, content);
+                }
+              }}
+              onCursorChange={setCursorInfo}
+            />
+          ) : null}
+        </main>
+
+        {rightPanelOpen && (
+          <>
+            <div
+              className="resizer"
+              onMouseDown={(e) => startResize("right", e.clientX)}
+            />
+            <NotesPanel width={rightWidth} />
+          </>
+        )}
+      </div>
+
+      <StatusBar isPortable={isPortable} />
+      <CommandPalette />
+
+      {pendingCloseTabId && (() => {
+        const target = tabs.find((t) => t.id === pendingCloseTabId);
+        if (!target) return null;
+        return (
+          <div className="modal-backdrop" onClick={cancelCloseTab}>
+            <div
+              className="palette-box"
+              style={{ width: 400, padding: 16, gap: 12 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ fontWeight: 700, fontSize: 14 }}>
+                ■ 是否保存对「{target.title}」的修改？
+              </div>
+              <div style={{ color: "var(--text-secondary)", fontSize: 12 }}>
+                如果不保存，当前标签页中未落盘的更改将被丢弃。
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+                <button className="ghost-btn" onClick={cancelCloseTab}>
+                  取消
+                </button>
+                <button className="ghost-btn" onClick={() => closeTab(target.id)}>
+                  不保存
+                </button>
+                <button
+                  className="solid-btn"
+                  onClick={async () => {
+                    const ok = await saveTabById(target.id);
+                    if (ok) closeTab(target.id);
+                  }}
+                >
+                  保存并关闭
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}

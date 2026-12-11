@@ -1,0 +1,65 @@
+:root {
+  --bg-editor: #ffffff;
+  --bg-sidebar: #f4f5f6;
+  --bg-titlebar: #efefef;
+  --bg-surface-hover: #e7e9ec;
+  --bg-badge: #e4e6e9;
+
+  --border-subtle: #dfe1e5;
+  --border-strong: #141414;
+
+  --text-primary: #141414;
+  --text-secondary: #5c6066;
+  --text-muted: #8b9098;
+
+  --accent-active-bg: #141414;
+  --accent-active-fg: #ffffff;
+
+  --bg-tab-inactive: #e6e8ec;
+  --bg-tab-inactive-hover: #dcdfe5;
+  --fg-tab-inactive: #5c6066;
+  --bg-tab-active: #141414;
+  --fg-tab-active: #ffffff;
+  --bg-gutter: #f8f9fa;
+
+  --accent-signal: #ffe600;
+  --accent-signal-fg: #141414;
+
+  --status-error: #d93025;
+  --status-warn: #d98200;
+  --status-ok: #1d8f4e;
+
+  --radius-none: 0px;
+  --radius-sharp: 2px;
+
+  --font-ui: "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+[data-theme="dark"] {
+  --bg-editor: #141416;
+  --bg-sidebar: #1b1c20;
+  --bg-titlebar: #101114;
+  --bg-surface-hover: #26282e;
+  --bg-badge: #2a2d34;
+
+  --border-subtle: #2c2f36;
+  --border-strong: #eceef2;
+
+  --text-primary: #eceef2;
+  --text-secondary: #a2a7b2;
+  --text-muted: #6c727f;
+
+  --accent-active-bg: #d8dce3;
+  --accent-active-fg: #141416;
+
+  --bg-tab-inactive: #141519;
+  --bg-tab-inactive-hover: #1e2026;
+  --fg-tab-inactive: #747b89;
+  --bg-tab-active: #2e323c;
+  --fg-tab-active: #f2f4f8;
+  --bg-gutter: #17181c;
+
+  --accent-signal: #ffe600;
+  --accent-signal-fg: #141414;
+}

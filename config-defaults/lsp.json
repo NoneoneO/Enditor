@@ -1,0 +1,19 @@
+{
+  "servers": {
+    "yaml": {
+      "extensions": [".yaml", ".yml"],
+      "command": "yaml-language-server",
+      "args": ["--stdio"],
+      "settings": {
+        "yaml": {
+          "validate": true,
+          "hover": true,
+          "completion": true,
+          "schemaStore": {
+            "enable": true
+          }
+        }
+      }
+    }
+  }
+}

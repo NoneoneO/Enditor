@@ -1,0 +1,12 @@
+[
+  { "key": "Ctrl+N", "command": "file.new" },
+  { "key": "Ctrl+O", "command": "file.open" },
+  { "key": "Ctrl+S", "command": "file.save" },
+  { "key": "Ctrl+W", "command": "tab.closeActive" },
+  { "key": "Ctrl+B", "command": "view.toggleExplorer" },
+  { "key": "Ctrl+J", "command": "view.toggleNotes" },
+  { "key": "Ctrl+Shift+P", "command": "app.commandPalette" },
+  { "key": "Ctrl+Shift+M", "command": "editor.toggleMarkdownMode" },
+  { "key": "Ctrl+Alt+N", "command": "note.create" },
+  { "key": "Ctrl+Shift+D", "command": "diff.withDisk" }
+]
