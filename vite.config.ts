@@ -12,6 +12,38 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    chunkSizeWarningLimit: 1300,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (
+            id.includes("/react/") ||
+            id.includes("/react-dom/") ||
+            id.includes("/scheduler/") ||
+            id.includes("\\react\\") ||
+            id.includes("\\react-dom\\") ||
+            id.includes("\\scheduler\\")
+          ) {
+            return "react-vendor";
+          }
+          if (id.includes("js-yaml")) {
+            return "yaml-parser";
+          }
+          if (id.includes("@codemirror/legacy-modes")) {
+            return "codemirror-legacy";
+          }
+          if (id.includes("@codemirror/") || id.includes("@lezer/")) {
+            return "codemirror";
+          }
+          if (id.includes("lucide-react") || id.includes("zustand") || id.includes("@tauri-apps/")) {
+            return "ui-vendor";
+          }
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

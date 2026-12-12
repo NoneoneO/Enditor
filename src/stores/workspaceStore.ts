@@ -3,6 +3,16 @@ import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
 import type { DiffTabPayload, EditorTab, LineEnding, TabMeta, ViewMode } from "@/types";
 
 const shadowTimers = new Map<string, number>();
+const inflightOpens = new Map<string, Promise<void>>();
+
+function normalizePathKey(p: string | null | undefined): string {
+  if (!p) return "";
+  return p
+    .trim()
+    .replace(/^\\\\\?\\/, "")
+    .replace(/\//g, "\\")
+    .toLowerCase();
+}
 
 function toTabMeta(tab: EditorTab): TabMeta {
   return {
@@ -54,6 +64,8 @@ interface WorkspaceState {
   requestCloseTab: (tabId: string) => void;
   cancelCloseTab: () => void;
   closeTab: (tabId: string) => void;
+  closeOtherTabs: (keepTabId: string) => void;
+  closeAllTabs: () => void;
   reopenActiveWithEncoding: (encoding: string) => Promise<void>;
   convertActiveEncoding: (encoding: string) => void;
   setActiveLineEnding: (le: LineEnding) => void;
@@ -104,11 +116,23 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     try {
       const session = await tauriApi.restoreSession();
       const ws = session.workspaceState || {};
-      const restoredTabs: EditorTab[] = session.tabs.map((t) => ({
-        ...t.meta,
-        content: t.content,
-        externalChanged: t.externalChanged,
-      }));
+      const seenKeys = new Set<string>();
+      const restoredTabs: EditorTab[] = [];
+      for (const t of session.tabs) {
+        if (t.meta.filePath && (t.meta.kind === "file" || t.meta.kind === "image" || t.meta.kind === "pdf")) {
+          const key = `${t.meta.kind}:${normalizePathKey(t.meta.filePath)}`;
+          if (seenKeys.has(key)) {
+            tauriApi.deleteTabMeta(t.meta.id).catch(() => {});
+            continue;
+          }
+          seenKeys.add(key);
+        }
+        restoredTabs.push({
+          ...t.meta,
+          content: t.content,
+          externalChanged: t.externalChanged,
+        });
+      }
 
       const leftPanelOpen = ws.left_panel_open !== "false";
       const rightPanelOpen = ws.right_panel_open !== "false";
@@ -178,97 +202,128 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   openFilePath: async (path, forceEncoding) => {
-    const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(path);
-    const isPdf = /\.pdf$/i.test(path);
-    if (isImage || isPdf) {
-      const kind = isPdf ? "pdf" : "image";
-      const existingMedia = get().tabs.find(
-        (t) => t.kind === kind && t.filePath === path
-      );
-      if (existingMedia) {
-        get().setActiveTab(existingMedia.id);
+    const reqKey = normalizePathKey(path);
+    const inflightKey = `${reqKey}|${forceEncoding ?? ""}`;
+    const running = inflightOpens.get(inflightKey);
+    if (running) {
+      return running;
+    }
+
+    const task = (async () => {
+      const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(path);
+      const isPdf = /\.pdf$/i.test(path);
+      if (isImage || isPdf) {
+        const kind = isPdf ? "pdf" : "image";
+        const existingMedia = get().tabs.find(
+          (t) => t.kind === kind && normalizePathKey(t.filePath) === reqKey
+        );
+        if (existingMedia) {
+          get().setActiveTab(existingMedia.id);
+          return;
+        }
+        const tabs = get().tabs;
+        const title = path.split(/[\\/]/).pop() || path;
+        const mediaTab: EditorTab = {
+          id: makeId(kind),
+          kind,
+          filePath: path,
+          title,
+          encoding: "BINARY",
+          lineEnding: "LF",
+          isDirty: false,
+          isLargeFile: false,
+          diskMtime: null,
+          diskBlake3: null,
+          cursorOffset: 0,
+          scrollTop: 0,
+          viewMode: "source",
+          sortOrder: tabs.length,
+          content: "",
+        };
+        set({ tabs: [...tabs, mediaTab], activeTabId: mediaTab.id });
+        if (isTauriRuntime()) {
+          tauriApi.saveTabMeta(toTabMeta(mediaTab)).catch(() => {});
+          tauriApi.setWorkspaceState("active_tab_id", mediaTab.id).catch(() => {});
+        }
         return;
       }
-      const tabs = get().tabs;
-      const title = path.split(/[\\/]/).pop() || path;
-      const mediaTab: EditorTab = {
-        id: makeId(kind),
-        kind,
-        filePath: path,
-        title,
-        encoding: "BINARY",
-        lineEnding: "LF",
-        isDirty: false,
-        isLargeFile: false,
-        diskMtime: null,
-        diskBlake3: null,
-        cursorOffset: 0,
-        scrollTop: 0,
-        viewMode: "source",
-        sortOrder: tabs.length,
-        content: "",
-      };
-      set({ tabs: [...tabs, mediaTab], activeTabId: mediaTab.id });
-      if (isTauriRuntime()) {
-        tauriApi.saveTabMeta(toTabMeta(mediaTab)).catch(() => {});
-        tauriApi.setWorkspaceState("active_tab_id", mediaTab.id).catch(() => {});
+
+      const existingBefore = get().tabs.find(
+        (t) => t.kind === "file" && normalizePathKey(t.filePath) === reqKey
+      );
+      if (existingBefore && !forceEncoding) {
+        get().setActiveTab(existingBefore.id);
+        return;
       }
-      return;
-    }
 
-    const existing = get().tabs.find((t) => t.kind === "file" && t.filePath === path);
-    if (existing && !forceEncoding) {
-      get().setActiveTab(existing.id);
-      return;
-    }
+      const opened = await tauriApi.openFile(path, forceEncoding);
+      const openedKey = normalizePathKey(opened.path);
+      const isMd = /\.(md|markdown|mdx)$/i.test(opened.path);
+      const viewMode: ViewMode = isMd && !opened.isLargeFile ? "wysiwyg" : "source";
 
-    const opened = await tauriApi.openFile(path, forceEncoding);
-    const isMd = /\.(md|markdown|mdx)$/i.test(opened.path);
-    const viewMode: ViewMode = isMd && !opened.isLargeFile ? "wysiwyg" : "source";
+      // Re-check after async open in case canonical path differs or another open finished concurrently
+      const existing = get().tabs.find(
+        (t) =>
+          t.kind === "file" &&
+          (normalizePathKey(t.filePath) === openedKey || normalizePathKey(t.filePath) === reqKey)
+      );
 
-    if (existing) {
-      const updated: EditorTab = {
-        ...existing,
-        content: opened.content,
+      if (existing) {
+        if (!forceEncoding) {
+          get().setActiveTab(existing.id);
+          return;
+        }
+        const updated: EditorTab = {
+          ...existing,
+          filePath: opened.path,
+          content: opened.content,
+          encoding: opened.encoding,
+          lineEnding: opened.lineEnding,
+          isLargeFile: opened.isLargeFile,
+          diskMtime: opened.diskMtime,
+          diskBlake3: opened.diskBlake3,
+          isDirty: false,
+          externalChanged: false,
+          viewMode,
+        };
+        set({
+          tabs: get().tabs.map((t) => (t.id === existing.id ? updated : t)),
+          activeTabId: existing.id,
+        });
+        tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
+        return;
+      }
+
+      const tabs = get().tabs;
+      const newTab: EditorTab = {
+        id: makeId("tab"),
+        kind: "file",
+        filePath: opened.path,
+        title: opened.title,
         encoding: opened.encoding,
         lineEnding: opened.lineEnding,
+        isDirty: false,
         isLargeFile: opened.isLargeFile,
         diskMtime: opened.diskMtime,
         diskBlake3: opened.diskBlake3,
-        isDirty: false,
-        externalChanged: false,
+        cursorOffset: 0,
+        scrollTop: 0,
         viewMode,
+        sortOrder: tabs.length,
+        content: opened.content,
       };
-      set({
-        tabs: get().tabs.map((t) => (t.id === existing.id ? updated : t)),
-        activeTabId: existing.id,
-      });
-      tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
-      return;
+
+      set({ tabs: [...tabs, newTab], activeTabId: newTab.id });
+      tauriApi.saveTabMeta(toTabMeta(newTab)).catch(() => {});
+      tauriApi.setWorkspaceState("active_tab_id", newTab.id).catch(() => {});
+    })();
+
+    inflightOpens.set(inflightKey, task);
+    try {
+      await task;
+    } finally {
+      inflightOpens.delete(inflightKey);
     }
-
-    const tabs = get().tabs;
-    const newTab: EditorTab = {
-      id: makeId("tab"),
-      kind: "file",
-      filePath: opened.path,
-      title: opened.title,
-      encoding: opened.encoding,
-      lineEnding: opened.lineEnding,
-      isDirty: false,
-      isLargeFile: opened.isLargeFile,
-      diskMtime: opened.diskMtime,
-      diskBlake3: opened.diskBlake3,
-      cursorOffset: 0,
-      scrollTop: 0,
-      viewMode,
-      sortOrder: tabs.length,
-      content: opened.content,
-    };
-
-    set({ tabs: [...tabs, newTab], activeTabId: newTab.id });
-    tauriApi.saveTabMeta(toTabMeta(newTab)).catch(() => {});
-    tauriApi.setWorkspaceState("active_tab_id", newTab.id).catch(() => {});
   },
 
   openNoteTab: (noteId, title, content) => {
@@ -536,6 +591,71 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         tauriApi.setWorkspaceState("active_tab_id", nextActive).catch(() => {});
       }
     }
+    if (nextTabs.length === 0) {
+      get().createUntitledTab();
+    }
+  },
+
+  closeOtherTabs: (keepTabId) => {
+    const { tabs } = get();
+    const others = tabs.filter((t) => t.id !== keepTabId);
+    if (others.length === 0) return;
+
+    const cleanIds = new Set(
+      others
+        .filter((t) => !(t.isDirty && t.kind !== "note" && t.kind !== "diff"))
+        .map((t) => t.id)
+    );
+    const firstDirty = others.find((t) => !cleanIds.has(t.id));
+
+    const nextTabs = tabs.filter((t) => !cleanIds.has(t.id));
+    const nextActive = firstDirty ? firstDirty.id : keepTabId;
+
+    set({
+      tabs: nextTabs,
+      activeTabId: nextActive,
+      pendingCloseTabId: firstDirty ? firstDirty.id : null,
+    });
+
+    if (isTauriRuntime()) {
+      for (const id of cleanIds) {
+        tauriApi.deleteTabMeta(id).catch(() => {});
+      }
+      if (nextActive) {
+        tauriApi.setWorkspaceState("active_tab_id", nextActive).catch(() => {});
+      }
+    }
+  },
+
+  closeAllTabs: () => {
+    const { tabs } = get();
+    if (tabs.length === 0) return;
+
+    const cleanIds = new Set(
+      tabs
+        .filter((t) => !(t.isDirty && t.kind !== "note" && t.kind !== "diff"))
+        .map((t) => t.id)
+    );
+    const firstDirty = tabs.find((t) => !cleanIds.has(t.id));
+
+    const nextTabs = tabs.filter((t) => !cleanIds.has(t.id));
+    const nextActive = firstDirty ? firstDirty.id : null;
+
+    set({
+      tabs: nextTabs,
+      activeTabId: nextActive,
+      pendingCloseTabId: firstDirty ? firstDirty.id : null,
+    });
+
+    if (isTauriRuntime()) {
+      for (const id of cleanIds) {
+        tauriApi.deleteTabMeta(id).catch(() => {});
+      }
+      if (nextActive) {
+        tauriApi.setWorkspaceState("active_tab_id", nextActive).catch(() => {});
+      }
+    }
+
     if (nextTabs.length === 0) {
       get().createUntitledTab();
     }

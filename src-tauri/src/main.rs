@@ -8,7 +8,6 @@ mod lsp;
 mod notes;
 mod paths;
 mod state;
-mod tray;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -29,8 +28,6 @@ fn main() {
     if !initial_files.is_empty() {
         *app_state.pending_open_files.lock().unwrap() = initial_files;
     }
-
-    let start_minimized = std::env::args().any(|a| a == "--minimized");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -53,13 +50,6 @@ fn main() {
         .manage(app_state)
         .setup(move |app| {
             let handle = app.handle().clone();
-            tray::setup_tray(&handle)?;
-
-            if start_minimized {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.hide();
-                }
-            }
 
             // Sync local notes directory into SQLite index on startup
             {
@@ -71,16 +61,6 @@ fn main() {
             notes::scheduler::spawn_reminder_scheduler(handle.clone());
 
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<state::AppState>();
-                let minimize_to_tray = state.settings.read().unwrap().minimize_to_tray;
-                if minimize_to_tray {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,

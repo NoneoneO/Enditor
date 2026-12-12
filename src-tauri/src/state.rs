@@ -15,12 +15,13 @@ pub struct AppSettings {
     pub tab_size: u32,
     pub word_wrap: bool,
     pub large_file_threshold_mb: u64,
-    pub minimize_to_tray: bool,
     pub recent_files_enabled: bool,
     pub recent_files_limit: usize,
     pub show_toolbar: bool,
     pub reminder_toast_enabled: bool,
     pub explorer_extensions: String,
+    pub weather_bg_mode: String,
+    pub weather_city: String,
 }
 
 impl Default for AppSettings {
@@ -32,12 +33,13 @@ impl Default for AppSettings {
             tab_size: 2,
             word_wrap: true,
             large_file_threshold_mb: 10,
-            minimize_to_tray: false,
             recent_files_enabled: true,
             recent_files_limit: 30,
             show_toolbar: true,
             reminder_toast_enabled: true,
             explorer_extensions: ".md,.txt,.yaml,.yml,.json,.toml,.ini,.conf,.log,.xml,.csv,.rs,.ts,.tsx,.js,.py,.pdf,.png,.jpg,.jpeg,.webp,.gif,.svg".into(),
+            weather_bg_mode: "auto".into(),
+            weather_city: "".into(),
         }
     }
 }

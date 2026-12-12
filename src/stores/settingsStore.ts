@@ -9,12 +9,13 @@ const DEFAULT_SETTINGS: AppSettings = {
   tabSize: 2,
   wordWrap: true,
   largeFileThresholdMB: 10,
-  minimizeToTray: false,
   recentFilesEnabled: true,
   recentFilesLimit: 30,
   showToolbar: true,
   reminderToastEnabled: true,
   explorerExtensions: ".md,.txt,.yaml,.yml,.json,.toml,.ini,.conf,.log,.xml,.csv,.rs,.ts,.tsx,.js,.py,.pdf,.png,.jpg,.jpeg,.webp,.gif,.svg",
+  weatherBgMode: "auto",
+  weatherCity: "",
 };
 
 interface SettingsState {

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
-import type { NoteDocument } from "@/types";
+import type { NoteDocument, NoteRemindAfterAction, NoteRemindRepeat } from "@/types";
 
 const noteSaveTimers = new Map<string, number>();
 
@@ -14,6 +14,19 @@ interface NotesState {
   updateNoteContent: (id: string, content: string, immediate?: boolean) => Promise<void>;
   toggleNoteCheckboxLine: (id: string, lineIndex: number) => Promise<NoteDocument | null>;
   setNoteReminder: (id: string, remindAt: number | null) => Promise<void>;
+  updateNoteReminderConfig: (
+    id: string,
+    patch: {
+      remindAt?: number | null;
+      remindEnabled?: boolean;
+      remindRepeat?: NoteRemindRepeat;
+      remindInterval?: number;
+      remindTimes?: string[];
+      remindDurationMins?: number;
+      remindAfterAction?: NoteRemindAfterAction;
+      clearReminder?: boolean;
+    }
+  ) => Promise<void>;
   toggleNotePinned: (id: string) => Promise<void>;
   ackReminder: (id: string, snoozeMinutes?: number) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
@@ -37,6 +50,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
             pinned: true,
             remindAt: null,
             remindStatus: "none",
+            remindEnabled: false,
+            remindRepeat: "none",
+            remindInterval: 1,
+            remindTimes: [],
+            remindDurationMins: 0,
+            remindAfterAction: "none",
             sortOrder: 0,
             updatedAt: Math.floor(Date.now() / 1000),
           },
@@ -56,6 +75,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
             pinned: m.pinned,
             remindAt: m.remindAt,
             remindStatus: m.remindStatus,
+            remindEnabled: m.remindAt !== null && m.remindStatus !== "disabled" && m.remindStatus !== "none",
+            remindRepeat: "none" as const,
+            remindInterval: 1,
+            remindTimes: [],
+            remindDurationMins: 0,
+            remindAfterAction: "none" as const,
             sortOrder: m.sortOrder,
             updatedAt: m.updatedAt,
           }))
@@ -77,6 +102,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         pinned: false,
         remindAt: null,
         remindStatus: "none",
+        remindEnabled: false,
+        remindRepeat: "none",
+        remindInterval: 1,
+        remindTimes: [],
+        remindDurationMins: 0,
+        remindAfterAction: "none",
         sortOrder: 0,
         updatedAt: Math.floor(Date.now() / 1000),
       };
@@ -139,20 +170,72 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   },
 
   setNoteReminder: async (id, remindAt) => {
+    await get().updateNoteReminderConfig(id, {
+      remindAt,
+      remindEnabled: Boolean(remindAt),
+      clearReminder: !remindAt,
+    });
+  },
+
+  updateNoteReminderConfig: async (id, patch) => {
     const target = get().notes.find((n) => n.id === id);
     if (!target) return;
-    const remindStatus = remindAt ? "scheduled" : "none";
+
+    const nextRemindAt = patch.clearReminder
+      ? null
+      : patch.remindAt !== undefined
+        ? patch.remindAt
+        : target.remindAt;
+    const nextEnabled = patch.clearReminder
+      ? false
+      : patch.remindEnabled !== undefined
+        ? patch.remindEnabled
+        : target.remindEnabled;
+    const nextRepeat = patch.remindRepeat ?? target.remindRepeat ?? "none";
+    const nextInterval = Math.max(1, Math.floor(patch.remindInterval ?? target.remindInterval ?? 1));
+    const nextTimes = patch.remindTimes ?? target.remindTimes ?? [];
+    const nextDuration = patch.remindDurationMins ?? target.remindDurationMins ?? 0;
+    const nextAfterAction = patch.remindAfterAction ?? target.remindAfterAction ?? "none";
+
+    const hasSchedule = Boolean(
+      nextRemindAt || (nextRepeat === "daily" && nextTimes.length > 0 && nextEnabled)
+    );
+    const nextStatus = patch.clearReminder || !hasSchedule
+      ? "none"
+      : !nextEnabled
+        ? "disabled"
+        : "scheduled";
+
     set({
       notes: get().notes.map((n) =>
-        n.id === id ? { ...n, remindAt, remindStatus } : n
+        n.id === id
+          ? {
+              ...n,
+              remindAt: nextRemindAt,
+              remindEnabled: nextEnabled,
+              remindRepeat: nextRepeat,
+              remindInterval: nextInterval,
+              remindTimes: nextTimes,
+              remindDurationMins: nextDuration,
+              remindAfterAction: nextAfterAction,
+              remindStatus: nextStatus,
+            }
+          : n
       ),
     });
+
     if (isTauriRuntime()) {
       await tauriApi.upsertNote({
         id,
         content: target.content,
-        remindAt,
-        remindStatus,
+        remindAt: nextRemindAt,
+        remindStatus: nextStatus,
+        remindEnabled: nextEnabled,
+        remindRepeat: nextRepeat,
+        remindInterval: nextInterval,
+        remindTimes: nextTimes,
+        remindDurationMins: nextDuration,
+        remindAfterAction: nextAfterAction,
       });
       await get().loadNotes();
     }
@@ -176,6 +259,11 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   },
 
   ackReminder: async (id, snoozeMinutes) => {
+    const pendingTimer = noteSaveTimers.get(id);
+    if (pendingTimer) {
+      window.clearTimeout(pendingTimer);
+      noteSaveTimers.delete(id);
+    }
     if (!isTauriRuntime()) {
       set({
         notes: get().notes.map((n) =>

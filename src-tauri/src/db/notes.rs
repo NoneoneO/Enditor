@@ -119,16 +119,35 @@ pub fn find_due_reminders(conn: &Connection, now_ts: i64) -> Result<Vec<NoteMeta
     Ok(out)
 }
 
-pub fn update_reminder_status(
-    conn: &Connection,
-    id: &str,
-    remind_at: Option<i64>,
-    status: &str,
-) -> Result<(), String> {
-    conn.execute(
-        "UPDATE notes_index SET remind_at = ?1, remind_status = ?2 WHERE id = ?3",
-        params![remind_at, status, id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+pub fn find_triggered_reminders(conn: &Connection) -> Result<Vec<NoteMeta>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, file_path, title, excerpt, pinned, remind_at, remind_status, sort_order, updated_at
+             FROM notes_index
+             WHERE remind_status = 'triggered'",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(NoteMeta {
+                id: row.get(0)?,
+                file_path: row.get(1)?,
+                title: row.get(2)?,
+                excerpt: row.get(3)?,
+                pinned: row.get::<_, i64>(4)? != 0,
+                remind_at: row.get(5)?,
+                remind_status: row.get(6)?,
+                sort_order: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
 }
+

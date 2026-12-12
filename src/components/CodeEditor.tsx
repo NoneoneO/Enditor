@@ -35,6 +35,11 @@ import {
   notifyLspClose,
   notifyLspOpen,
 } from "@/editor/lspBridge";
+import {
+  clearYamlDiagnostics,
+  createYamlLinter,
+  isYamlFileName,
+} from "@/editor/yamlLinter";
 import { setActiveEditorView } from "@/editor/editorActions";
 import type { EditorTab } from "@/types";
 
@@ -120,6 +125,8 @@ export function CodeEditor({
     const container = hostRef.current;
     if (!container) return;
 
+    const isYaml = !tab.isLargeFile && isYamlFileName(tab.filePath || tab.title);
+    const yamlKey = tab.filePath || tab.id;
     const lspLang = !tab.isLargeFile ? detectLspLanguage(tab.filePath) : null;
     const extensions: Extension[] = [
       lineNumbers(),
@@ -169,6 +176,10 @@ export function CodeEditor({
       extensions.push(markdownLivePreview);
     }
 
+    if (isYaml) {
+      extensions.push(lintGutter(), createYamlLinter(yamlKey));
+    }
+
     if (lspLang && tab.filePath) {
       extensions.push(lintGutter(), createLspLinter(tab.filePath));
       void notifyLspOpen(tab.filePath, tab.content);
@@ -201,6 +212,9 @@ export function CodeEditor({
 
     return () => {
       container.removeEventListener("wheel", onWheel);
+      if (isYaml) {
+        clearYamlDiagnostics(yamlKey);
+      }
       if (lspLang && tab.filePath) {
         void notifyLspClose(tab.filePath);
       }

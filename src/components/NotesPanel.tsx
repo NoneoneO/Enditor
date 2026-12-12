@@ -30,7 +30,7 @@ export function NotesPanel({ width }: NotesPanelProps) {
     setFilterMode,
   } = useNotesStore();
 
-  const { tabs, activeTabId, openNoteTab, syncNoteTabContent } = useWorkspaceStore();
+  const { tabs, activeTabId, openNoteTab, syncNoteTabContent, closeTab } = useWorkspaceStore();
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
   const [customDateTime, setCustomDateTime] = useState("");
 
@@ -51,6 +51,19 @@ export function NotesPanel({ width }: NotesPanelProps) {
     const updated = await toggleNoteCheckboxLine(note.id, lineIdx);
     if (updated) {
       syncNoteTabContent(updated.id, updated.title, updated.content);
+    }
+  };
+
+  const handleDismissReminder = async (noteId: string) => {
+    await ackReminder(noteId);
+    const refreshed = useNotesStore.getState().notes.find((n) => n.id === noteId);
+    const openTab = useWorkspaceStore
+      .getState()
+      .tabs.find((t) => t.kind === "note" && t.filePath === noteId);
+    if (!refreshed) {
+      if (openTab) closeTab(openTab.id);
+    } else if (openTab) {
+      syncNoteTabContent(refreshed.id, refreshed.title, refreshed.content);
     }
   };
 
@@ -80,14 +93,18 @@ export function NotesPanel({ width }: NotesPanelProps) {
           <div
             key={idx}
             className={`note-line-check ${checked ? "done" : ""}`}
-            onClick={(e) => e.stopPropagation()}
           >
-            <input
-              type="checkbox"
-              checked={checked}
-              onChange={() => void handleToggleCheck(note, idx)}
-            />
-            <span>{checkMatch[3] || "待办项"}</span>
+            <label
+              className="note-line-check-label"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => void handleToggleCheck(note, idx)}
+              />
+              <span>{checkMatch[3] || "待办项"}</span>
+            </label>
           </div>
         );
       }
@@ -153,7 +170,7 @@ export function NotesPanel({ width }: NotesPanelProps) {
                     {isTriggered && note.remindAt && (
                       <span
                         className="note-reminder-tag triggered"
-                        onClick={() => void ackReminder(note.id)}
+                        onClick={() => void handleDismissReminder(note.id)}
                         title="点击确认并消音"
                       >
                         ▲ REMIND {formatTs(note.remindAt).slice(6)}

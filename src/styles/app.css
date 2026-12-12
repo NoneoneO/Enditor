@@ -68,6 +68,10 @@ body,
   background: var(--accent-signal);
 }
 
+[data-theme="dark"] .brand-dot {
+  background: var(--accent-active-fg);
+}
+
 .tab-strip {
   display: flex;
   flex: 1;
@@ -101,6 +105,7 @@ body,
   background: var(--bg-tab-active);
   color: var(--fg-tab-active);
   font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--accent-signal);
 }
 
 .tab-item.active .tab-dirty-dot {
@@ -385,6 +390,13 @@ body,
   background: var(--bg-surface-hover);
 }
 
+.tree-row.active {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent-signal);
+}
+
 .tree-row .row-label {
   flex: 1;
   overflow: hidden;
@@ -498,7 +510,17 @@ body,
 .note-entry.triggered {
   border-left: 3px solid var(--accent-signal);
   padding-left: 9px;
-  background: color-mix(in srgb, var(--accent-signal) 10%, var(--bg-editor));
+  animation: note-reminder-fade 6s ease-in-out infinite;
+}
+
+@keyframes note-reminder-fade {
+  0%,
+  100% {
+    background: var(--bg-editor);
+  }
+  50% {
+    background: color-mix(in srgb, var(--accent-signal) 16%, var(--bg-editor));
+  }
 }
 
 .note-meta-bar {
@@ -551,8 +573,15 @@ body,
 .note-line-check {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
   margin: 2px 0;
+}
+
+.note-line-check-label {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  cursor: pointer;
 }
 
 .note-line-check input[type="checkbox"] {
@@ -714,6 +743,188 @@ body,
 
 .status-popover-input:focus {
   border-color: var(--border-strong);
+}
+
+/* Note Reminder Top Bar */
+.note-reminder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.note-reminder-bar.is-triggered {
+  background: color-mix(in srgb, var(--accent-signal) 18%, var(--bg-sidebar));
+  border-bottom-color: color-mix(in srgb, var(--accent-signal) 65%, var(--border-subtle));
+}
+
+.note-reminder-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-reminder-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.note-reminder-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--accent-signal);
+  color: var(--accent-signal-fg);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.note-rem-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.note-rem-btn.is-on {
+  background: var(--accent-active-bg);
+  color: var(--accent-active-fg);
+  border-color: var(--accent-active-bg);
+}
+
+.note-rem-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.note-rem-input,
+.note-rem-select {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  outline: none;
+}
+
+.note-rem-input:focus,
+.note-rem-select:focus,
+.note-rem-interval:focus {
+  border-color: var(--border-strong);
+}
+
+.note-rem-interval {
+  width: 44px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+  outline: none;
+}
+
+.note-rem-times-row {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.note-rem-times-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.note-rem-times-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.note-rem-chips {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.note-rem-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sharp);
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.note-rem-chip-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.note-rem-chip-del:hover {
+  color: var(--text-primary);
+}
+
+.note-rem-time-input {
+  width: 84px;
+  font-family: var(--font-mono);
+}
+
+/* Subtle Animated Dot-Matrix Weather Backdrop */
+.editor-center {
+  position: relative;
+  background: var(--bg-editor);
+}
+
+.weather-dot-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.editor-center > *:not(.weather-dot-canvas) {
+  position: relative;
+  z-index: 1;
 }
 
 /* Modals / Popovers / Command Palette */

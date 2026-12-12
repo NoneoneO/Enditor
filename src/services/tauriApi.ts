@@ -97,6 +97,12 @@ export const tauriApi = {
     pinned?: boolean;
     remindAt?: number | null;
     remindStatus?: string;
+    remindEnabled?: boolean;
+    remindRepeat?: string;
+    remindInterval?: number;
+    remindTimes?: string[];
+    remindDurationMins?: number;
+    remindAfterAction?: string;
     sortOrder?: number;
   }) => safeInvoke<NoteDocument>("upsert_note", { payload }),
   deleteNote: (id: string) => safeInvoke<void>("delete_note", { id }),

@@ -6,10 +6,8 @@ const diagnosticsByUri = new Map<string, LspDiagnostic[]>();
 const versionByUri = new Map<string, number>();
 const listeners = new Set<() => void>();
 
-export function detectLspLanguage(filePath: string | null): string | null {
-  if (!filePath) return null;
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
+export function detectLspLanguage(_filePath: string | null): string | null {
+  // YAML checking is now handled directly in-browser via js-yaml (yamlLinter.ts).
   return null;
 }
 

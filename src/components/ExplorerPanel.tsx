@@ -98,6 +98,11 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
   const pinnedPathSet = new Set(pinnedItems.map((p) => p.path));
   const allowedExts = parseExtensionList(settings.explorerExtensions || "");
   const isRootPinned = rootDir ? pinnedPathSet.has(rootDir) : false;
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const activeFilePath =
+    activeTab && activeTab.kind !== "note" && activeTab.kind !== "diff" && activeTab.filePath
+      ? activeTab.filePath.toLowerCase()
+      : null;
 
   const handleOpenFile = async (path: string) => {
     await openFilePath(path);
@@ -156,11 +161,12 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
       .map((item) => {
         const isExpanded = !!expandedDirs[item.path];
         const isPinned = pinnedPathSet.has(item.path);
+        const isActive = !item.isDir && activeFilePath === item.path.toLowerCase();
 
         return (
           <div key={item.path}>
             <div
-              className="tree-row"
+              className={`tree-row ${isActive ? "active" : ""}`}
               style={{ paddingLeft: 10 + depth * 14 }}
               onClick={() => {
                 if (item.isDir) void toggleDirExpand(item.path);
@@ -306,10 +312,12 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
             <div className="explorer-section-head">
               <span>■ PINNED ({pinnedItems.length})</span>
             </div>
-            {pinnedItems.map((item) => (
+            {pinnedItems.map((item) => {
+              const isActive = item.itemType === "file" && activeFilePath === item.path.toLowerCase();
+              return (
               <div
                 key={item.id}
-                className="tree-row"
+                className={`tree-row ${isActive ? "active" : ""}`}
                 style={{ paddingLeft: 12 }}
                 onClick={() => {
                   if (item.itemType === "folder") void openWorkspaceFolder(item.path);
@@ -336,7 +344,8 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
                   </button>
                 </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -419,10 +428,12 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
               (recentFiles.length === 0 ? (
                 <div className="empty-hint">暂无历史文件</div>
               ) : (
-                recentFiles.map((item) => (
+                recentFiles.map((item) => {
+                  const isActive = activeFilePath === item.path.toLowerCase();
+                  return (
                   <div
                     key={item.path}
-                    className="tree-row"
+                    className={`tree-row ${isActive ? "active" : ""}`}
                     style={{ paddingLeft: 12 }}
                     onClick={() => void handleOpenFile(item.path)}
                     onContextMenu={(e) =>
@@ -454,7 +465,8 @@ export function ExplorerPanel({ width }: ExplorerPanelProps) {
                       </button>
                     </span>
                   </div>
-                ))
+                  );
+                })
               ))}
           </div>
         )}

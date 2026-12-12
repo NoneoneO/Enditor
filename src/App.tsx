@@ -7,10 +7,12 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { DiffEditor } from "@/components/DiffEditor";
 import { ExplorerPanel } from "@/components/ExplorerPanel";
 import { MediaViewer } from "@/components/MediaViewer";
+import { NoteReminderBar } from "@/components/NoteReminderBar";
 import { NotesPanel } from "@/components/NotesPanel";
 import { StatusBar } from "@/components/StatusBar";
 import { TitleBar } from "@/components/TitleBar";
 import { Toolbar } from "@/components/Toolbar";
+import { WeatherDotCanvas } from "@/components/WeatherDotCanvas";
 import { editorActions } from "@/editor/editorActions";
 import { publishDiagnostics } from "@/editor/lspBridge";
 import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
@@ -59,6 +61,11 @@ export function App() {
   const { loadNotes, createNote, updateNoteContent, markRemindersTriggered } = useNotesStore();
 
   const [isPortable, setIsPortable] = useState(false);
+  const [resolvedWeather, setResolvedWeather] = useState<{
+    kind: "sunny" | "cloudy" | "rain" | "snow";
+    tempC?: number;
+    cityLabel?: string;
+  } | null>(null);
 
   // Register unified command palette + shortcut commands
   useEffect(() => {
@@ -133,15 +140,6 @@ export function App() {
       run: () =>
         updateSettings({
           recentFilesEnabled: !useSettingsStore.getState().settings.recentFilesEnabled,
-        }),
-    });
-    registerCommand({
-      id: "app.toggleTray",
-      category: "系统",
-      label: "开启/关闭关闭时最小化到托盘常驻",
-      run: () =>
-        updateSettings({
-          minimizeToTray: !useSettingsStore.getState().settings.minimizeToTray,
         }),
     });
     registerCommand({
@@ -281,6 +279,25 @@ export function App() {
         );
 
         unlisteners.push(
+          await listen<boolean>("notes://updated", async () => {
+            await loadNotes();
+            const latestNotes = useNotesStore.getState().notes;
+            const latestMap = new Map(latestNotes.map((n) => [n.id, n]));
+            const ws = useWorkspaceStore.getState();
+            for (const t of ws.tabs) {
+              if (t.kind === "note" && t.filePath) {
+                const n = latestMap.get(t.filePath);
+                if (!n) {
+                  ws.closeTab(t.id);
+                } else if (n.content !== t.content || n.title !== t.title) {
+                  ws.syncNoteTabContent(n.id, n.title, n.content);
+                }
+              }
+            }
+          })
+        );
+
+        unlisteners.push(
           await listen<{ language: string; params: { uri: string; diagnostics: LspDiagnostic[] } }>(
             "lsp://diagnostics",
             (event) => {
@@ -343,6 +360,13 @@ export function App() {
         )}
 
         <main className="editor-center">
+          <WeatherDotCanvas
+            mode={settings.weatherBgMode || "auto"}
+            city={settings.weatherCity || ""}
+            theme={settings.theme}
+            paused={Boolean(activeTab?.isLargeFile)}
+            onResolvedWeather={setResolvedWeather}
+          />
           {activeTab?.externalChanged && (
             <div className="banner-bar">
               <span>▲ 检测到磁盘原文件已被外部程序修改，当前展示的是未保存草稿</span>
@@ -373,6 +397,10 @@ export function App() {
             <div className="banner-bar">
               <span>■ 大文件高速模式：已自动关闭所见即所得渲染、自动换行与 LSP 诊断</span>
             </div>
+          )}
+
+          {activeTab?.kind === "note" && activeTab.filePath && (
+            <NoteReminderBar noteId={activeTab.filePath} />
           )}
 
           {activeTab && activeTab.kind === "diff" && activeTab.diff ? (
@@ -427,7 +455,7 @@ export function App() {
         )}
       </div>
 
-      <StatusBar isPortable={isPortable} />
+      <StatusBar isPortable={isPortable} resolvedWeather={resolvedWeather} />
       <CommandPalette />
 
       {pendingCloseTabId && (() => {

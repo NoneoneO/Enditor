@@ -2,6 +2,7 @@ import {
   type EditorState,
   type Extension,
   RangeSetBuilder,
+  StateEffect,
   StateField,
 } from "@codemirror/state";
 import {
@@ -152,7 +153,10 @@ class TableWidget extends WidgetType {
     wrapper.title = "点击编辑表格源码";
     wrapper.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      view.dispatch({ selection: { anchor: this.startPos } });
+      view.dispatch({
+        selection: { anchor: this.startPos },
+        effects: setLivePreviewFocus.of(true),
+      });
       view.focus();
     });
 
@@ -189,8 +193,36 @@ class TableWidget extends WidgetType {
   }
 }
 
+const setLivePreviewFocus = StateEffect.define<boolean>();
+
+const livePreviewFocusedField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setLivePreviewFocus)) return effect.value;
+    }
+    return value;
+  },
+});
+
+const livePreviewFocusHandler = EditorView.domEventHandlers({
+  focus(_event, view) {
+    if (!view.state.field(livePreviewFocusedField)) {
+      view.dispatch({ effects: setLivePreviewFocus.of(true) });
+    }
+  },
+  blur(_event, view) {
+    if (view.state.field(livePreviewFocusedField)) {
+      view.dispatch({ effects: setLivePreviewFocus.of(false) });
+    }
+  },
+});
+
 function getActiveLineSet(state: EditorState): Set<number> {
   const activeLines = new Set<number>();
+  if (!state.field(livePreviewFocusedField, false)) {
+    return activeLines;
+  }
   for (const range of state.selection.ranges) {
     const startLine = state.doc.lineAt(range.from).number;
     const endLine = state.doc.lineAt(range.to).number;
@@ -276,7 +308,11 @@ const markdownTableField = StateField.define<DecorationSet>({
     return buildTableDecorations(state);
   },
   update(prev, tr) {
-    if (tr.docChanged || tr.selection) {
+    if (
+      tr.docChanged ||
+      tr.selection ||
+      tr.effects.some((e) => e.is(setLivePreviewFocus))
+    ) {
       return buildTableDecorations(tr.state);
     }
     return prev;
@@ -515,7 +551,13 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = buildLivePreviewDecorations(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.viewportChanged ||
+        update.focusChanged ||
+        update.transactions.some((tr) => tr.effects.some((e) => e.is(setLivePreviewFocus)))
+      ) {
         this.decorations = buildLivePreviewDecorations(update.view);
       }
     }
@@ -525,4 +567,9 @@ const livePreviewPlugin = ViewPlugin.fromClass(
   }
 );
 
-export const markdownLivePreview: Extension = [livePreviewPlugin, markdownTableField];
+export const markdownLivePreview: Extension = [
+  livePreviewFocusedField,
+  livePreviewFocusHandler,
+  livePreviewPlugin,
+  markdownTableField,
+];

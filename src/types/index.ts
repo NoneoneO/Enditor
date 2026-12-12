@@ -83,10 +83,13 @@ export interface NoteMeta {
   excerpt: string;
   pinned: boolean;
   remindAt: number | null;
-  remindStatus: "none" | "scheduled" | "triggered" | "acknowledged";
+  remindStatus: "none" | "scheduled" | "triggered" | "acknowledged" | "disabled";
   sortOrder: number;
   updatedAt: number;
 }
+
+export type NoteRemindRepeat = "none" | "hourly" | "daily" | "weekly" | "monthly";
+export type NoteRemindAfterAction = "none" | "delete" | "clear_checks";
 
 export interface NoteDocument {
   id: string;
@@ -94,10 +97,19 @@ export interface NoteDocument {
   content: string;
   pinned: boolean;
   remindAt: number | null;
-  remindStatus: "none" | "scheduled" | "triggered" | "acknowledged";
+  remindStatus: "none" | "scheduled" | "triggered" | "acknowledged" | "disabled" | "deleted";
+  remindEnabled: boolean;
+  remindRepeat: NoteRemindRepeat;
+  remindInterval: number;
+  remindTimes: string[];
+  remindDurationMins: number;
+  remindAfterAction: NoteRemindAfterAction;
+  remindTriggeredAt?: number | null;
   sortOrder: number;
   updatedAt: number;
 }
+
+export type WeatherBgMode = "off" | "auto" | "sunny" | "cloudy" | "rain" | "snow";
 
 export interface AppSettings {
   theme: "light" | "dark";
@@ -106,12 +118,13 @@ export interface AppSettings {
   tabSize: number;
   wordWrap: boolean;
   largeFileThresholdMB: number;
-  minimizeToTray: boolean;
   recentFilesEnabled: boolean;
   recentFilesLimit: number;
   showToolbar: boolean;
   reminderToastEnabled: boolean;
   explorerExtensions: string;
+  weatherBgMode: WeatherBgMode;
+  weatherCity: string;
 }
 
 export interface KeybindingItem {

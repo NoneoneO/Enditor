@@ -40,26 +40,74 @@ function isCommentOrStringNode(nodeName: string): boolean {
   );
 }
 
+const NON_CODE_FENCE_LANGS = new Set([
+  "",
+  "text",
+  "txt",
+  "plain",
+  "plaintext",
+  "tree",
+  "filetree",
+  "directory",
+  "ascii",
+  "diagram",
+  "mermaid",
+  "markdown",
+  "md",
+  "log",
+  "output",
+  "console",
+  "csv",
+  "tsv",
+]);
+
+const BOX_DRAWING_RE = /[\u2500-\u257F]/;
+
 function isInsideCodeContext(view: EditorView, pos: number, isMarkdown: boolean): boolean {
   const tree = syntaxTree(view.state);
-  let node = tree.resolveInner(pos, 1);
+  const node = tree.resolveInner(pos, 1);
 
   if (isMarkdown) {
-    // For Markdown, only warn inside fenced/inline code blocks, skipping comments/strings inside them
+    // For Markdown, only warn inside fenced code blocks with an explicit programming/config language,
+    // skipping inline code, plain-text/directory-tree blocks, and comments/strings inside code blocks.
+    let fencedNode: typeof node | null = null;
     let inCode = false;
     let cur: typeof node | null = node;
     while (cur) {
       const name = cur.name;
       if (isCommentOrStringNode(name)) return false;
-      if (name === "FencedCode" || name === "InlineCode" || name === "CodeText") {
-        inCode = true;
-      }
-      if (name === "CodeMark" || name === "CodeInfo") {
+      if (name === "InlineCode" || name === "CodeMark" || name === "CodeInfo") {
         return false;
+      }
+      if (name === "FencedCode") {
+        fencedNode = cur;
+        inCode = true;
+      } else if (name === "CodeText") {
+        inCode = true;
       }
       cur = cur.parent;
     }
-    return inCode;
+    if (!inCode || !fencedNode) return false;
+
+    const infoNode = fencedNode.getChild("CodeInfo");
+    const langTag = infoNode
+      ? view.state.doc
+          .sliceString(infoNode.from, infoNode.to)
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)[0] || ""
+      : "";
+    if (NON_CODE_FENCE_LANGS.has(langTag)) {
+      return false;
+    }
+
+    // Skip directory-tree / ASCII-art blocks containing box-drawing characters (├──, └──, │, etc.)
+    const sampleEnd = Math.min(fencedNode.to, fencedNode.from + 2000);
+    if (BOX_DRAWING_RE.test(view.state.doc.sliceString(fencedNode.from, sampleEnd))) {
+      return false;
+    }
+
+    return true;
   }
 
   // For code/config files, warn everywhere outside comments and string literals

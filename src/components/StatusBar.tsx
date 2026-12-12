@@ -1,11 +1,17 @@
-import { useEffect, useState } from "react";
-import { BellRing, Minus, Moon, Plus, Sun, Type } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BellRing, Cloud, CloudRain, CloudSnow, Minus, Moon, Plus, Sun, Type } from "lucide-react";
+import type { WeatherBgMode } from "@/types";
 import {
   detectLspLanguage,
   getDiagnosticsCount,
   pathToFileUri,
   subscribeDiagnostics,
 } from "@/editor/lspBridge";
+import {
+  getYamlErrorCount,
+  isYamlFileName,
+  subscribeYamlDiagnostics,
+} from "@/editor/yamlLinter";
 import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
@@ -32,11 +38,21 @@ const FONT_PRESETS: Array<{ label: string; value: string; hint: string }> = [
   { label: "等宽代码体", value: "mono", hint: "等宽" },
 ];
 
+const WEATHER_MODES: Array<{ value: WeatherBgMode; label: string }> = [
+  { value: "auto", label: "自动" },
+  { value: "sunny", label: "晴" },
+  { value: "cloudy", label: "多云" },
+  { value: "rain", label: "雨" },
+  { value: "snow", label: "雪" },
+  { value: "off", label: "关闭" },
+];
+
 interface StatusBarProps {
   isPortable: boolean;
+  resolvedWeather?: { kind: "sunny" | "cloudy" | "rain" | "snow"; tempC?: number; cityLabel?: string } | null;
 }
 
-export function StatusBar({ isPortable }: StatusBarProps) {
+export function StatusBar({ isPortable, resolvedWeather }: StatusBarProps) {
   const {
     tabs,
     activeTabId,
@@ -49,10 +65,56 @@ export function StatusBar({ isPortable }: StatusBarProps) {
   const { settings, toggleTheme, updateSettings } = useSettingsStore();
   const { notes } = useNotesStore();
 
+  const footerRef = useRef<HTMLElement | null>(null);
   const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
+  const [weatherMenuOpen, setWeatherMenuOpen] = useState(false);
   const [customFontInput, setCustomFontInput] = useState("");
+  const [cityInput, setCityInput] = useState(settings.weatherCity || "");
   const [, setTick] = useState(0);
+
+  useEffect(() => {
+    setCityInput(settings.weatherCity || "");
+  }, [settings.weatherCity]);
+
+  useEffect(() => {
+    if (!encodingMenuOpen && !fontMenuOpen && !weatherMenuOpen) return;
+    const closeAll = () => {
+      setEncodingMenuOpen(false);
+      setFontMenuOpen(false);
+      setWeatherMenuOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (footerRef.current && !footerRef.current.contains(e.target as Node)) {
+        closeAll();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeAll();
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("blur", closeAll);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("blur", closeAll);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [encodingMenuOpen, fontMenuOpen, weatherMenuOpen]);
+
+  const effectiveWeather =
+    settings.weatherBgMode === "off"
+      ? "off"
+      : settings.weatherBgMode === "auto"
+        ? resolvedWeather?.kind || "cloudy"
+        : settings.weatherBgMode;
+
+  const weatherLabel =
+    settings.weatherBgMode === "off"
+      ? "背景关"
+      : settings.weatherBgMode === "auto" && resolvedWeather?.tempC !== undefined
+        ? `${WEATHER_MODES.find((m) => m.value === effectiveWeather)?.label ?? "多云"} ${resolvedWeather.tempC}°`
+        : WEATHER_MODES.find((m) => m.value === effectiveWeather)?.label ?? "天气";
 
   const zoomPercent = Math.round((settings.fontSize / DEFAULT_FONT_SIZE) * 100);
   const currentFontLabel =
@@ -68,10 +130,17 @@ export function StatusBar({ isPortable }: StatusBarProps) {
   };
 
   useEffect(() => {
-    return subscribeDiagnostics(() => setTick((t) => t + 1));
+    const unsubLsp = subscribeDiagnostics(() => setTick((t) => t + 1));
+    const unsubYaml = subscribeYamlDiagnostics(() => setTick((t) => t + 1));
+    return () => {
+      unsubLsp();
+      unsubYaml();
+    };
   }, []);
 
   const active = tabs.find((t) => t.id === activeTabId);
+  const isYaml = Boolean(active && !active.isLargeFile && isYamlFileName(active.filePath || active.title));
+  const yamlErrors = isYaml && active ? getYamlErrorCount(active.filePath || active.id) : 0;
   const lspLang = active?.filePath ? detectLspLanguage(active.filePath) : null;
   const diag =
     lspLang && active?.filePath
@@ -81,9 +150,14 @@ export function StatusBar({ isPortable }: StatusBarProps) {
   const triggeredCount = notes.filter((n) => n.remindStatus === "triggered").length;
 
   return (
-    <footer className="statusbar" style={{ position: "relative" }}>
+    <footer ref={footerRef} className="statusbar" style={{ position: "relative" }}>
       <div className="status-group">
         {isPortable && <span>PORTABLE</span>}
+        {isYaml && (
+          <span>
+            YAML {yamlErrors > 0 ? `✕${yamlErrors}` : "OK"}
+          </span>
+        )}
         {lspLang && (
           <span>
             LSP:{lspLang.toUpperCase()} {diag.errors > 0 ? `✕${diag.errors}` : "OK"}
@@ -125,6 +199,7 @@ export function StatusBar({ isPortable }: StatusBarProps) {
               className="status-item"
               onClick={() => {
                 setFontMenuOpen(false);
+                setWeatherMenuOpen(false);
                 setEncodingMenuOpen((v) => !v);
               }}
               title="切换或重新读取编码"
@@ -138,6 +213,7 @@ export function StatusBar({ isPortable }: StatusBarProps) {
           className="status-item"
           onClick={() => {
             setEncodingMenuOpen(false);
+            setWeatherMenuOpen(false);
             setFontMenuOpen((v) => !v);
           }}
           title="修改正文字体"
@@ -173,10 +249,88 @@ export function StatusBar({ isPortable }: StatusBarProps) {
           </button>
         </span>
 
+        <span
+          className="status-item"
+          onClick={() => {
+            setEncodingMenuOpen(false);
+            setFontMenuOpen(false);
+            setWeatherMenuOpen((v) => !v);
+          }}
+          title="动态点阵天气背景设置"
+        >
+          {effectiveWeather === "sunny" ? (
+            <Sun size={11} />
+          ) : effectiveWeather === "rain" ? (
+            <CloudRain size={11} />
+          ) : effectiveWeather === "snow" ? (
+            <CloudSnow size={11} />
+          ) : (
+            <Cloud size={11} />
+          )}
+          <span>{weatherLabel}</span>
+        </span>
+
         <span className="status-item" onClick={() => void toggleTheme()} title="切换亮/暗主题">
           {settings.theme === "light" ? <Moon size={12} /> : <Sun size={12} />}
         </span>
       </div>
+
+      {weatherMenuOpen && (
+        <div
+          className="status-popover"
+          style={{ right: 12, bottom: 26, width: 250 }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>
+            ■ 点阵天气背景
+            {settings.weatherBgMode === "auto" && resolvedWeather?.cityLabel
+              ? ` (${resolvedWeather.cityLabel})`
+              : ""}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
+            {WEATHER_MODES.map((m) => {
+              const activeMode = (settings.weatherBgMode || "auto") === m.value;
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  className={activeMode ? "solid-btn" : "ghost-btn"}
+                  style={{ height: 24, fontSize: 11 }}
+                  onClick={() => {
+                    void updateSettings({ weatherBgMode: m.value });
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+          {settings.weatherBgMode === "auto" && (
+            <div style={{ display: "flex", gap: 4, marginTop: 8 }}>
+              <input
+                className="status-popover-input"
+                placeholder="城市名（留空自动定位）"
+                value={cityInput}
+                onChange={(e) => setCityInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    void updateSettings({ weatherCity: cityInput.trim() });
+                    setWeatherMenuOpen(false);
+                  }
+                }}
+              />
+              <button
+                className="ghost-btn"
+                onClick={() => {
+                  void updateSettings({ weatherCity: cityInput.trim() });
+                  setWeatherMenuOpen(false);
+                }}
+              >
+                确定
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {fontMenuOpen && (
         <div
