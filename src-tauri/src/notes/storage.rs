@@ -1,6 +1,6 @@
 use crate::db::notes::{delete_note_index, upsert_note_index, NoteMeta};
 use crate::state::AppState;
-use chrono::{DateTime, Days, Local, Months, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Days, Local, Months, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -18,9 +18,9 @@ pub struct NoteDocument {
     pub remind_enabled: bool,
     pub remind_repeat: String,       // "none" | "hourly" | "daily" | "weekly" | "monthly"
     pub remind_interval: i64,        // >= 1 (e.g. every N hours/days/weeks/months)
-    pub remind_times: Vec<String>,   // optional daily HH:MM slots (e.g. ["09:00", "14:00", "21:00"])
     pub remind_duration_mins: i64,   // 0 = until manually dismissed
     pub remind_after_action: String, // "none" | "delete" | "clear_checks"
+    pub remind_complete_on_all_checked: bool,
     pub remind_triggered_at: Option<i64>,
     pub sort_order: i64,
     pub updated_at: i64,
@@ -37,9 +37,9 @@ pub struct UpsertNotePayload {
     pub remind_enabled: Option<bool>,
     pub remind_repeat: Option<String>,
     pub remind_interval: Option<i64>,
-    pub remind_times: Option<Vec<String>>,
     pub remind_duration_mins: Option<i64>,
     pub remind_after_action: Option<String>,
+    pub remind_complete_on_all_checked: Option<bool>,
     pub sort_order: Option<i64>,
 }
 
@@ -72,27 +72,53 @@ fn extract_title_and_excerpt(content: &str) -> (String, String) {
     (title, excerpt)
 }
 
-fn normalize_remind_times(times: &[String]) -> Vec<String> {
-    let mut parsed: Vec<(u32, u32)> = times
-        .iter()
-        .filter_map(|s| {
-            let trimmed = s.trim();
-            let (h_str, m_str) = trimmed.split_once(':')?;
-            let h = h_str.parse::<u32>().ok()?;
-            let m = m_str.parse::<u32>().ok()?;
-            if h < 24 && m < 60 {
-                Some((h, m))
+pub fn all_markdown_checkboxes_checked(content: &str) -> bool {
+    let mut total = 0usize;
+    let mut unchecked = 0usize;
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        let after_bullet = if let Some(rest) = trimmed
+            .strip_prefix('-')
+            .or_else(|| trimmed.strip_prefix('*'))
+            .or_else(|| trimmed.strip_prefix('+'))
+        {
+            if rest.starts_with(char::is_whitespace) {
+                rest.trim_start()
             } else {
-                None
+                continue;
             }
-        })
-        .collect();
-    parsed.sort_unstable();
-    parsed.dedup();
-    parsed
-        .into_iter()
-        .map(|(h, m)| format!("{:02}:{:02}", h, m))
-        .collect()
+        } else {
+            continue;
+        };
+
+        if after_bullet.starts_with("[ ]") {
+            total += 1;
+            unchecked += 1;
+        } else if after_bullet.starts_with("[x]") || after_bullet.starts_with("[X]") {
+            total += 1;
+        }
+    }
+    total >= 1 && unchecked == 0
+}
+
+fn deleted_note_tombstone(id: &str) -> NoteDocument {
+    NoteDocument {
+        id: id.to_string(),
+        title: String::new(),
+        content: String::new(),
+        pinned: false,
+        remind_at: None,
+        remind_status: "deleted".to_string(),
+        remind_enabled: false,
+        remind_repeat: "none".to_string(),
+        remind_interval: 1,
+        remind_duration_mins: 0,
+        remind_after_action: "delete".to_string(),
+        remind_complete_on_all_checked: false,
+        remind_triggered_at: None,
+        sort_order: 0,
+        updated_at: Utc::now().timestamp(),
+    }
 }
 
 fn serialize_note_file(doc: &NoteDocument) -> String {
@@ -104,9 +130,8 @@ fn serialize_note_file(doc: &NoteDocument) -> String {
         Some(ts) => ts.to_string(),
         None => "null".to_string(),
     };
-    let times_line = doc.remind_times.join(",");
     format!(
-        "---\nid: \"{}\"\npinned: {}\nremind_at: {}\nremind_status: \"{}\"\nremind_enabled: {}\nremind_repeat: \"{}\"\nremind_interval: {}\nremind_times: \"{}\"\nremind_duration_mins: {}\nremind_after_action: \"{}\"\nremind_triggered_at: {}\nsort_order: {}\nupdated_at: {}\n---\n{}",
+        "---\nid: \"{}\"\npinned: {}\nremind_at: {}\nremind_status: \"{}\"\nremind_enabled: {}\nremind_repeat: \"{}\"\nremind_interval: {}\nremind_duration_mins: {}\nremind_after_action: \"{}\"\nremind_complete_on_all_checked: {}\nremind_triggered_at: {}\nsort_order: {}\nupdated_at: {}\n---\n{}",
         doc.id,
         doc.pinned,
         remind_line,
@@ -114,9 +139,9 @@ fn serialize_note_file(doc: &NoteDocument) -> String {
         doc.remind_enabled,
         doc.remind_repeat,
         doc.remind_interval.max(1),
-        times_line,
         doc.remind_duration_mins,
         doc.remind_after_action,
+        doc.remind_complete_on_all_checked,
         triggered_line,
         doc.sort_order,
         doc.updated_at,
@@ -138,9 +163,9 @@ fn parse_note_file(path: &Path, raw: &str) -> NoteDocument {
     let mut remind_enabled: Option<bool> = None;
     let mut remind_repeat = "none".to_string();
     let mut remind_interval: i64 = 1;
-    let mut remind_times: Vec<String> = Vec::new();
     let mut remind_duration_mins: i64 = 0;
     let mut remind_after_action = "none".to_string();
+    let mut remind_complete_on_all_checked = false;
     let mut remind_triggered_at: Option<i64> = None;
     let mut sort_order: i64 = 0;
     let mut updated_at: i64 = Utc::now().timestamp();
@@ -164,21 +189,14 @@ fn parse_note_file(path: &Path, raw: &str) -> NoteDocument {
                         "remind_interval" => {
                             remind_interval = val.parse::<i64>().unwrap_or(1).max(1)
                         }
-                        "remind_times" => {
-                            if !val.is_empty() {
-                                let raw_list: Vec<String> = val
-                                    .split(',')
-                                    .map(|s| s.trim().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .collect();
-                                remind_times = normalize_remind_times(&raw_list);
-                            }
-                        }
                         "remind_duration_mins" => {
                             remind_duration_mins = val.parse::<i64>().unwrap_or(0)
                         }
                         "remind_after_action" if !val.is_empty() => {
                             remind_after_action = val.to_string()
+                        }
+                        "remind_complete_on_all_checked" => {
+                            remind_complete_on_all_checked = val == "true"
                         }
                         "remind_triggered_at" => remind_triggered_at = val.parse::<i64>().ok(),
                         "sort_order" => sort_order = val.parse::<i64>().unwrap_or(0),
@@ -206,9 +224,9 @@ fn parse_note_file(path: &Path, raw: &str) -> NoteDocument {
         remind_enabled: enabled,
         remind_repeat,
         remind_interval,
-        remind_times,
         remind_duration_mins,
         remind_after_action,
+        remind_complete_on_all_checked,
         remind_triggered_at,
         sort_order,
         updated_at,
@@ -234,56 +252,8 @@ fn clear_markdown_checkboxes(content: &str) -> String {
         .join("\n")
 }
 
-fn next_repeat_timestamp(
-    base: i64,
-    repeat: &str,
-    interval: i64,
-    times: &[String],
-    now: i64,
-) -> Option<i64> {
+fn next_repeat_timestamp(base: i64, repeat: &str, interval: i64, now: i64) -> Option<i64> {
     let step_n = interval.max(1);
-
-    if repeat == "daily" && !times.is_empty() {
-        let mut parsed_times: Vec<NaiveTime> = times
-            .iter()
-            .filter_map(|s| NaiveTime::parse_from_str(s.trim(), "%H:%M").ok())
-            .collect();
-        parsed_times.sort_unstable();
-        parsed_times.dedup();
-        if !parsed_times.is_empty() {
-            let now_local = DateTime::<Utc>::from_timestamp(now, 0)?.with_timezone(&Local);
-            let base_local = DateTime::<Utc>::from_timestamp(base, 0)?.with_timezone(&Local);
-            let now_date = now_local.date_naive();
-            let base_date = base_local.date_naive();
-
-            let mut day = if step_n == 1 {
-                now_date
-            } else if base_date >= now_date {
-                base_date
-            } else {
-                let diff = (now_date - base_date).num_days();
-                let steps = diff / step_n;
-                base_date.checked_add_days(Days::new((steps * step_n) as u64))?
-            };
-
-            for _ in 0..16 {
-                for t in &parsed_times {
-                    let naive_dt = day.and_time(*t);
-                    let candidate = Local
-                        .from_local_datetime(&naive_dt)
-                        .earliest()
-                        .or_else(|| Local.from_local_datetime(&naive_dt).latest());
-                    if let Some(dt) = candidate {
-                        if dt.timestamp() > now {
-                            return Some(dt.timestamp());
-                        }
-                    }
-                }
-                day = day.checked_add_days(Days::new(step_n as u64))?;
-            }
-            return None;
-        }
-    }
 
     if repeat == "monthly" {
         let mut dt = DateTime::<Utc>::from_timestamp(base, 0)?.with_timezone(&Local);
@@ -372,7 +342,10 @@ fn persist_note_doc(state: &AppState, doc: &NoteDocument) -> Result<(), String> 
     upsert_note_index(&conn, &meta)
 }
 
-pub fn upsert_note_doc(state: &AppState, payload: UpsertNotePayload) -> Result<NoteDocument, String> {
+pub fn upsert_note_doc(
+    state: &AppState,
+    payload: UpsertNotePayload,
+) -> Result<(NoteDocument, bool), String> {
     let id = payload
         .id
         .unwrap_or_else(|| format!("note_{}", Uuid::new_v4().simple()));
@@ -395,17 +368,20 @@ pub fn upsert_note_doc(state: &AppState, payload: UpsertNotePayload) -> Result<N
         .remind_interval
         .unwrap_or_else(|| existing.as_ref().map(|e| e.remind_interval).unwrap_or(1))
         .max(1);
-    let remind_times = payload
-        .remind_times
-        .as_ref()
-        .map(|list| normalize_remind_times(list))
-        .unwrap_or_else(|| existing.as_ref().map(|e| e.remind_times.clone()).unwrap_or_default());
     let remind_duration_mins = payload
         .remind_duration_mins
         .unwrap_or_else(|| existing.as_ref().map(|e| e.remind_duration_mins).unwrap_or(0));
     let remind_after_action = payload
         .remind_after_action
         .unwrap_or_else(|| existing.as_ref().map(|e| e.remind_after_action.clone()).unwrap_or_else(|| "none".into()));
+    let remind_complete_on_all_checked = payload
+        .remind_complete_on_all_checked
+        .unwrap_or_else(|| {
+            existing
+                .as_ref()
+                .map(|e| e.remind_complete_on_all_checked)
+                .unwrap_or(false)
+        });
 
     let mut remind_at = if payload.remind_status.as_deref() == Some("none") {
         None
@@ -426,24 +402,13 @@ pub fn upsert_note_doc(state: &AppState, payload: UpsertNotePayload) -> Result<N
     });
 
     let now = Utc::now().timestamp();
-    let schedule_config_changed = payload.remind_times.is_some()
-        || payload.remind_interval.is_some()
-        || payload.remind_repeat.is_some();
+    let schedule_config_changed =
+        payload.remind_interval.is_some() || payload.remind_repeat.is_some();
     if remind_enabled {
-        if remind_repeat == "daily"
-            && !remind_times.is_empty()
-            && (schedule_config_changed || remind_at.is_none() || remind_at.unwrap_or(0) <= now)
-        {
-            let base = remind_at.unwrap_or(now);
-            if let Some(next_ts) =
-                next_repeat_timestamp(base, &remind_repeat, remind_interval, &remind_times, now)
-            {
-                remind_at = Some(next_ts);
-            }
-        } else if let Some(ts) = remind_at {
+        if let Some(ts) = remind_at {
             if ts <= now {
                 if let Some(next_ts) =
-                    next_repeat_timestamp(ts, &remind_repeat, remind_interval, &remind_times, now)
+                    next_repeat_timestamp(ts, &remind_repeat, remind_interval, now)
                 {
                     remind_at = Some(next_ts);
                 }
@@ -491,16 +456,27 @@ pub fn upsert_note_doc(state: &AppState, payload: UpsertNotePayload) -> Result<N
         remind_enabled,
         remind_repeat,
         remind_interval,
-        remind_times,
         remind_duration_mins,
         remind_after_action,
+        remind_complete_on_all_checked,
         remind_triggered_at,
         sort_order,
         updated_at: now,
     };
 
     persist_note_doc(state, &doc)?;
-    Ok(doc)
+
+    if doc.remind_status == "triggered"
+        && doc.remind_complete_on_all_checked
+        && all_markdown_checkboxes_checked(&doc.content)
+    {
+        return match finalize_note_reminder(state, &doc.id)? {
+            Some(finalized) => Ok((finalized, true)),
+            None => Ok((deleted_note_tombstone(&doc.id), true)),
+        };
+    }
+
+    Ok((doc, false))
 }
 
 pub fn delete_note_doc(state: &AppState, id: &str) -> Result<(), String> {
@@ -540,13 +516,9 @@ pub fn finalize_note_reminder(state: &AppState, id: &str) -> Result<Option<NoteD
     doc.remind_triggered_at = None;
     if doc.remind_enabled {
         if let Some(base) = doc.remind_at {
-            if let Some(next_ts) = next_repeat_timestamp(
-                base,
-                &doc.remind_repeat,
-                doc.remind_interval,
-                &doc.remind_times,
-                now,
-            ) {
+            if let Some(next_ts) =
+                next_repeat_timestamp(base, &doc.remind_repeat, doc.remind_interval, now)
+            {
                 doc.remind_at = Some(next_ts);
                 doc.remind_status = "scheduled".to_string();
             } else {
@@ -588,23 +560,7 @@ pub fn ack_note_reminder(
         Some(doc) => Ok(doc),
         None => {
             // Note was deleted per after-action rule; return a minimal tombstoned doc
-            Ok(NoteDocument {
-                id: id.to_string(),
-                title: String::new(),
-                content: String::new(),
-                pinned: false,
-                remind_at: None,
-                remind_status: "deleted".to_string(),
-                remind_enabled: false,
-                remind_repeat: "none".to_string(),
-                remind_interval: 1,
-                remind_times: Vec::new(),
-                remind_duration_mins: 0,
-                remind_after_action: "delete".to_string(),
-                remind_triggered_at: None,
-                sort_order: 0,
-                updated_at: Utc::now().timestamp(),
-            })
+            Ok(deleted_note_tombstone(id))
         }
     }
 }

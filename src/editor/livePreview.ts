@@ -1,6 +1,7 @@
 import {
   type EditorState,
   type Extension,
+  Facet,
   RangeSetBuilder,
   StateEffect,
   StateField,
@@ -13,6 +14,203 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
+
+const livePreviewBasePathFacet = Facet.define<string | null, string | null>({
+  combine: (values) => values[values.length - 1] ?? null,
+});
+
+const localImagePendingCache = new Map<string, Promise<string>>();
+const localImageResolvedCache = new Map<string, string>();
+
+function guessImageMime(path: string): string {
+  const lower = path.split("?")[0].split("#")[0].toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".bmp")) return "image/bmp";
+  if (lower.endsWith(".ico")) return "image/x-icon";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return "application/octet-stream";
+}
+
+function cleanMarkdownImageTarget(raw: string): string {
+  let s = raw.trim();
+  const titleMatch = /^(<[^>]+>|[^\s]+)\s+(?:"[^"]*"|'[^']*')\s*$/.exec(s);
+  if (titleMatch) {
+    s = titleMatch[1];
+  }
+  if (s.startsWith("<") && s.endsWith(">")) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function isRemoteOrDataUrl(src: string): boolean {
+  return /^(https?:|data:|blob:)/i.test(src);
+}
+
+function resolveLocalImagePath(rawSrc: string, baseFilePath: string | null): string | null {
+  const cleaned = cleanMarkdownImageTarget(rawSrc);
+  if (!cleaned) return null;
+
+  let decoded = cleaned;
+  try {
+    decoded = decodeURIComponent(cleaned);
+  } catch {
+    // keep raw string if malformed URI escape
+  }
+
+  // Absolute Windows drive path, UNC path, or POSIX root path
+  if (/^[a-zA-Z]:[\\/]/.test(decoded) || decoded.startsWith("\\\\") || decoded.startsWith("/")) {
+    return decoded;
+  }
+
+  if (!baseFilePath) return null;
+
+  const sep = baseFilePath.includes("\\") ? "\\" : "/";
+  const lastSlash = Math.max(baseFilePath.lastIndexOf("/"), baseFilePath.lastIndexOf("\\"));
+  const baseDir = lastSlash >= 0 ? baseFilePath.slice(0, lastSlash) : "";
+  if (!baseDir) return null;
+
+  const parts = baseDir.split(/[\\/]+/);
+  const relParts = decoded.split(/[\\/]+/);
+  for (const seg of relParts) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (parts.length > 1) parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  return parts.join(sep);
+}
+
+function loadLocalImageBlobUrl(filePath: string): Promise<string> {
+  const ready = localImageResolvedCache.get(filePath);
+  if (ready) return Promise.resolve(ready);
+
+  const inflight = localImagePendingCache.get(filePath);
+  if (inflight) return inflight;
+
+  const p = (async () => {
+    const buffer = await tauriApi.readBinaryFile(filePath);
+    const blob = new Blob([buffer], { type: guessImageMime(filePath) });
+    const url = URL.createObjectURL(blob);
+    localImageResolvedCache.set(filePath, url);
+    return url;
+  })().catch((err) => {
+    localImagePendingCache.delete(filePath);
+    throw err;
+  });
+
+  localImagePendingCache.set(filePath, p);
+  return p;
+}
+
+class ImageWidget extends WidgetType {
+  constructor(
+    readonly alt: string,
+    readonly rawSrc: string,
+    readonly baseFilePath: string | null,
+    readonly pos: number
+  ) {
+    super();
+  }
+
+  eq(other: ImageWidget) {
+    return (
+      other.alt === this.alt &&
+      other.rawSrc === this.rawSrc &&
+      other.baseFilePath === this.baseFilePath &&
+      other.pos === this.pos
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-md-image-wrap";
+    wrap.title = "点击编辑图片源码";
+    wrap.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({
+        selection: { anchor: this.pos },
+        effects: setLivePreviewFocus.of(true),
+      });
+      view.focus();
+    });
+
+    const target = cleanMarkdownImageTarget(this.rawSrc);
+    const renderImg = (src: string) => {
+      wrap.innerHTML = "";
+      const img = document.createElement("img");
+      img.className = "cm-md-image";
+      img.src = src;
+      img.alt = this.alt;
+      img.loading = "lazy";
+      img.addEventListener("error", () => {
+        wrap.innerHTML = "";
+        const err = document.createElement("span");
+        err.className = "cm-md-image-error";
+        err.textContent = `图片加载失败: ${this.alt || target}`;
+        wrap.appendChild(err);
+      });
+      wrap.appendChild(img);
+    };
+
+    if (isRemoteOrDataUrl(target)) {
+      renderImg(target);
+      return wrap;
+    }
+
+    const resolved = resolveLocalImagePath(target, this.baseFilePath);
+    if (!resolved) {
+      const err = document.createElement("span");
+      err.className = "cm-md-image-error";
+      err.textContent = `未保存文档无法解析相对图片路径: ${target}`;
+      wrap.appendChild(err);
+      return wrap;
+    }
+
+    if (!isTauriRuntime()) {
+      renderImg(resolved);
+      return wrap;
+    }
+
+    const cached = localImageResolvedCache.get(resolved);
+    if (cached) {
+      renderImg(cached);
+      return wrap;
+    }
+
+    const loading = document.createElement("span");
+    loading.className = "cm-md-image-loading";
+    loading.textContent = `加载图片: ${this.alt || target}`;
+    wrap.appendChild(loading);
+
+    void loadLocalImageBlobUrl(resolved)
+      .then((blobUrl) => {
+        if (!wrap.isConnected) return;
+        renderImg(blobUrl);
+      })
+      .catch(() => {
+        if (!wrap.isConnected) return;
+        wrap.innerHTML = "";
+        const err = document.createElement("span");
+        err.className = "cm-md-image-error";
+        err.textContent = `图片不存在或无法读取: ${target}`;
+        wrap.appendChild(err);
+      });
+
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
 
 class CheckboxWidget extends WidgetType {
   constructor(
@@ -496,16 +694,35 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         }
       }
 
-      // Inline formatting when cursor is not on this line
+      // Inline formatting & images when cursor is not on this line
       if (!isCursorLine) {
-        const inlineRegex = /(\*\*[^*]+\*\*|~~[^~]+~~|`[^`]+`)/g;
+        const baseFilePath = view.state.facet(livePreviewBasePathFacet);
+        const inlineRegex = /(`[^`]+`|!\[([^\]]*)\]\(([^)]+)\)|\*\*[^*]+\*\*|~~[^~]+~~)/g;
         let m: RegExpExecArray | null;
         while ((m = inlineRegex.exec(text)) !== null) {
           const full = m[0];
           const start = line.from + m.index;
           const end = start + full.length;
 
-          if (full.startsWith("**") && full.endsWith("**") && full.length > 4) {
+          if (full.startsWith("`") && full.endsWith("`") && full.length > 2) {
+            decorations.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
+            decorations.push({
+              from: start + 1,
+              to: end - 1,
+              deco: Decoration.mark({ class: "cm-md-inline-code" }),
+            });
+            decorations.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
+          } else if (full.startsWith("![")) {
+            const alt = m[2] ?? "";
+            const rawSrc = m[3] ?? "";
+            decorations.push({
+              from: start,
+              to: end,
+              deco: Decoration.replace({
+                widget: new ImageWidget(alt, rawSrc, baseFilePath, start),
+              }),
+            });
+          } else if (full.startsWith("**") && full.endsWith("**") && full.length > 4) {
             decorations.push({ from: start, to: start + 2, deco: Decoration.replace({}) });
             decorations.push({
               from: start + 2,
@@ -521,14 +738,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
               deco: Decoration.mark({ class: "cm-md-strike" }),
             });
             decorations.push({ from: end - 2, to: end, deco: Decoration.replace({}) });
-          } else if (full.startsWith("`") && full.endsWith("`") && full.length > 2) {
-            decorations.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
-            decorations.push({
-              from: start + 1,
-              to: end - 1,
-              deco: Decoration.mark({ class: "cm-md-inline-code" }),
-            });
-            decorations.push({ from: end - 1, to: end, deco: Decoration.replace({}) });
           }
         }
       }
@@ -567,9 +776,14 @@ const livePreviewPlugin = ViewPlugin.fromClass(
   }
 );
 
-export const markdownLivePreview: Extension = [
-  livePreviewFocusedField,
-  livePreviewFocusHandler,
-  livePreviewPlugin,
-  markdownTableField,
-];
+export function createMarkdownLivePreview(baseFilePath?: string | null): Extension {
+  return [
+    livePreviewBasePathFacet.of(baseFilePath ?? null),
+    livePreviewFocusedField,
+    livePreviewFocusHandler,
+    livePreviewPlugin,
+    markdownTableField,
+  ];
+}
+
+export const markdownLivePreview: Extension = createMarkdownLivePreview(null);

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -15,16 +15,9 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { markdown } from "@codemirror/lang-markdown";
-import { yaml } from "@codemirror/lang-yaml";
-import { json } from "@codemirror/lang-json";
-import { javascript } from "@codemirror/lang-javascript";
-import { rust } from "@codemirror/lang-rust";
-import { python } from "@codemirror/lang-python";
-import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { lintGutter } from "@codemirror/lint";
-import { markdownLivePreview } from "@/editor/livePreview";
+import { createMarkdownLivePreview } from "@/editor/livePreview";
 import { createEnditorSearchExtension } from "@/editor/searchConfig";
 import { cjkBracketsExtension } from "@/editor/cjkBrackets";
 import { fullwidthCodeGuard } from "@/editor/fullwidthGuard";
@@ -54,31 +47,44 @@ interface CodeEditorProps {
   onZoomStep?: (delta: number) => void;
 }
 
-function getLanguageExtension(tab: EditorTab): Extension[] {
+async function loadLanguageExtension(tab: EditorTab, includeCodeLanguages: boolean): Promise<Extension[]> {
   if (tab.isLargeFile) return [];
-  if (tab.kind === "note" || tab.kind === "untitled") {
-    return [markdown({ codeLanguages: languages })];
-  }
   const name = (tab.filePath || tab.title).toLowerCase();
-  if (name.endsWith(".md") || name.endsWith(".markdown")) {
-    return [markdown({ codeLanguages: languages })];
+  if (
+    tab.kind === "note" ||
+    tab.kind === "untitled" ||
+    name.endsWith(".md") ||
+    name.endsWith(".markdown")
+  ) {
+    const { markdown } = await import("@codemirror/lang-markdown");
+    if (includeCodeLanguages) {
+      const { languages } = await import("@codemirror/language-data");
+      return [markdown({ codeLanguages: languages })];
+    }
+    return [markdown()];
   }
   if (name.endsWith(".yaml") || name.endsWith(".yml")) {
+    const { yaml } = await import("@codemirror/lang-yaml");
     return [yaml()];
   }
   if (name.endsWith(".json")) {
+    const { json } = await import("@codemirror/lang-json");
     return [json()];
   }
   if (name.endsWith(".ts") || name.endsWith(".tsx")) {
+    const { javascript } = await import("@codemirror/lang-javascript");
     return [javascript({ typescript: true, jsx: name.endsWith(".tsx") })];
   }
   if (name.endsWith(".js") || name.endsWith(".jsx")) {
+    const { javascript } = await import("@codemirror/lang-javascript");
     return [javascript({ jsx: name.endsWith(".jsx") })];
   }
   if (name.endsWith(".rs")) {
+    const { rust } = await import("@codemirror/lang-rust");
     return [rust()];
   }
   if (name.endsWith(".py")) {
+    const { python } = await import("@codemirror/lang-python");
     return [python()];
   }
   return [];
@@ -125,6 +131,7 @@ export function CodeEditor({
     const container = hostRef.current;
     if (!container) return;
 
+    const langCompartment = new Compartment();
     const isYaml = !tab.isLargeFile && isYamlFileName(tab.filePath || tab.title);
     const yamlKey = tab.filePath || tab.id;
     const lspLang = !tab.isLargeFile ? detectLspLanguage(tab.filePath) : null;
@@ -149,7 +156,7 @@ export function CodeEditor({
           fontFamily: resolveEditorFontFamily(fontFamily),
         },
       }),
-      ...getLanguageExtension(tab),
+      langCompartment.of([]),
       ...cjkBracketsExtension(),
       ...(!tab.isLargeFile ? fullwidthCodeGuard({ isMarkdown, isCodeFile }) : []),
       EditorView.updateListener.of((update) => {
@@ -173,7 +180,7 @@ export function CodeEditor({
     }
 
     if (useLivePreview) {
-      extensions.push(markdownLivePreview);
+      extensions.push(createMarkdownLivePreview(tab.filePath));
     }
 
     if (isYaml) {
@@ -198,6 +205,19 @@ export function CodeEditor({
     viewRef.current = view;
     setActiveEditorView(view);
 
+    let disposed = false;
+    const hasFencedCode = isMarkdown && tab.content.includes("```");
+    void loadLanguageExtension(tab, false).then((exts) => {
+      if (disposed || exts.length === 0) return;
+      view.dispatch({ effects: langCompartment.reconfigure(exts) });
+      if (hasFencedCode) {
+        void loadLanguageExtension(tab, true).then((fullExts) => {
+          if (disposed || fullExts.length === 0) return;
+          view.dispatch({ effects: langCompartment.reconfigure(fullExts) });
+        });
+      }
+    });
+
     const pos = view.state.selection.main.head;
     const line = view.state.doc.lineAt(pos);
     onCursorRef.current(line.number, pos - line.from + 1, view.state.doc.length);
@@ -211,6 +231,7 @@ export function CodeEditor({
     container.addEventListener("wheel", onWheel, { passive: false });
 
     return () => {
+      disposed = true;
       container.removeEventListener("wheel", onWheel);
       if (isYaml) {
         clearYamlDiagnostics(yamlKey);
@@ -222,7 +243,7 @@ export function CodeEditor({
       view.destroy();
       viewRef.current = null;
     };
-  }, [tab.id, tab.viewMode, tab.isLargeFile, tab.encoding, fontSize, fontFamily, tabSize, wordWrap]);
+  }, [tab.id, tab.filePath, tab.viewMode, tab.isLargeFile, tab.encoding, fontSize, fontFamily, tabSize, wordWrap]);
 
   // Sync external updates (e.g., checkbox toggled in right Notes panel)
   useEffect(() => {

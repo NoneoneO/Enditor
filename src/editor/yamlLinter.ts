@@ -1,5 +1,12 @@
 import { linter, type Diagnostic } from "@codemirror/lint";
-import { loadAll, YAMLException } from "js-yaml";
+
+let jsYamlPromise: Promise<typeof import("js-yaml")> | null = null;
+function loadJsYaml() {
+  if (!jsYamlPromise) {
+    jsYamlPromise = import("js-yaml");
+  }
+  return jsYamlPromise;
+}
 
 const yamlErrorCountByKey = new Map<string, number>();
 const listeners = new Set<() => void>();
@@ -35,13 +42,14 @@ function setYamlErrorCount(key: string, count: number) {
 
 export function createYamlLinter(fileKey: string) {
   return linter(
-    (view): Diagnostic[] => {
+    async (view): Promise<Diagnostic[]> => {
       const text = view.state.doc.toString();
       if (!text.trim()) {
         setYamlErrorCount(fileKey, 0);
         return [];
       }
 
+      const { loadAll, YAMLException } = await loadJsYaml();
       try {
         loadAll(text);
         setYamlErrorCount(fileKey, 0);

@@ -71,6 +71,7 @@ interface WorkspaceState {
   setActiveLineEnding: (le: LineEnding) => void;
   toggleActiveViewMode: () => void;
   resolveExternalConflict: (tabId: string, action: "keep" | "reload" | "diff") => Promise<void>;
+  checkExternalChanges: (paths?: string[]) => Promise<void>;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
   setLeftWidth: (w: number) => void;
@@ -114,7 +115,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     try {
-      const session = await tauriApi.restoreSession();
+      const [session, pending] = await Promise.all([
+        tauriApi.restoreSession(),
+        tauriApi.takePendingOpenFiles().catch(() => [] as string[]),
+      ]);
       const ws = session.workspaceState || {};
       const seenKeys = new Set<string>();
       const restoredTabs: EditorTab[] = [];
@@ -152,7 +156,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         rightWidth,
       });
 
-      const pending = await tauriApi.takePendingOpenFiles().catch(() => []);
       for (const p of pending) {
         await get().openFilePath(p);
       }
@@ -709,9 +712,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (!tab || !tab.filePath) return;
 
     if (action === "keep") {
+      let nextMtime = tab.diskMtime;
+      let nextBlake3 = tab.diskBlake3;
+      if (isTauriRuntime()) {
+        const disk = await tauriApi.checkDiskFile(tab.filePath).catch(() => null);
+        if (disk?.exists) {
+          nextMtime = disk.diskMtime;
+          nextBlake3 = disk.diskBlake3;
+        }
+      }
       set({
         tabs: get().tabs.map((t) =>
-          t.id === tabId ? { ...t, externalChanged: false } : t
+          t.id === tabId
+            ? { ...t, externalChanged: false, diskMtime: nextMtime, diskBlake3: nextBlake3 }
+            : t
         ),
       });
     } else if (action === "reload") {
@@ -720,12 +734,55 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const disk = await tauriApi.openFile(tab.filePath, tab.encoding);
       get().openDiffTab(`DIFF // ${tab.title}`, {
         leftTitle: `${tab.title} (磁盘原文件)`,
-        rightTitle: `${tab.title} (未保存草稿)`,
+        rightTitle: tab.isDirty ? `${tab.title} (未保存草稿)` : `${tab.title} (当前视图)`,
         leftContent: disk.content,
         rightContent: tab.content,
+        leftPath: tab.filePath,
+        rightPath: tab.filePath,
+        leftEncoding: disk.encoding,
+        rightEncoding: tab.encoding,
+        leftLineEnding: disk.lineEnding,
+        rightLineEnding: tab.lineEnding,
         unified: false,
       });
     }
+  },
+
+  checkExternalChanges: async (paths) => {
+    if (!isTauriRuntime()) return;
+    const filterKeys = paths && paths.length > 0
+      ? new Set(paths.map((p) => normalizePathKey(p)).filter(Boolean))
+      : null;
+
+    const candidates = get().tabs.filter(
+      (t) =>
+        t.kind === "file" &&
+        Boolean(t.filePath) &&
+        (!filterKeys || filterKeys.has(normalizePathKey(t.filePath)))
+    );
+    if (candidates.length === 0) return;
+
+    const updates = new Map<string, boolean>();
+    await Promise.all(
+      candidates.map(async (tab) => {
+        if (!tab.filePath) return;
+        const disk = await tauriApi.checkDiskFile(tab.filePath).catch(() => null);
+        if (!disk || !disk.exists || !disk.diskBlake3) return;
+        const latest = get().tabs.find((t) => t.id === tab.id);
+        if (!latest || !latest.diskBlake3) return;
+        const changed = disk.diskBlake3 !== latest.diskBlake3;
+        if (Boolean(latest.externalChanged) !== changed) {
+          updates.set(tab.id, changed);
+        }
+      })
+    );
+
+    if (updates.size === 0) return;
+    set({
+      tabs: get().tabs.map((t) =>
+        updates.has(t.id) ? { ...t, externalChanged: updates.get(t.id) } : t
+      ),
+    });
   },
 
   toggleLeftPanel: () => {

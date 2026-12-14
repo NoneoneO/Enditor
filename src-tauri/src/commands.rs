@@ -16,17 +16,17 @@ use crate::fs::io::{
     write_file_atomic, DirEntryItem, DiskFileCheck, OpenedFilePayload,
 };
 use crate::fs::shadow::{delete_shadow, read_shadow, write_shadow};
-use crate::fs::watcher::start_workspace_watcher;
+use crate::fs::watcher::{start_workspace_watcher, OpenFileWatcher};
 use crate::lsp::manager::LspStatusItem;
 use crate::notes::storage::{
     ack_note_reminder as notes_ack, delete_note_doc, read_note_doc, upsert_note_doc, NoteDocument,
     UpsertNotePayload,
 };
-use crate::state::{AppSettings, AppState};
+use crate::state::{AppSettings, AppState, StartupTimings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +72,47 @@ pub fn get_app_info(state: State<AppState>) -> AppInfo {
         is_portable: state.paths.is_portable,
         data_dir: state.paths.data_dir.to_string_lossy().to_string(),
     }
+}
+
+#[tauri::command]
+pub fn get_startup_timings(state: State<AppState>) -> StartupTimings {
+    state.startup_timings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn report_startup_profile(
+    app: AppHandle,
+    state: State<AppState>,
+    report: Value,
+) -> Result<(), String> {
+    let timings = state.startup_timings.lock().unwrap().clone();
+    if !timings.profile_enabled {
+        return Ok(());
+    }
+
+    let out_path = timings
+        .profile_out
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| state.paths.data_dir.join("startup-profile.jsonl"));
+
+    if let Some(parent) = out_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&out_path)
+        .map_err(|e| format!("写入启动分析日志失败: {}", e))?;
+
+    use std::io::Write;
+    let line = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+    writeln!(file, "{}", line).map_err(|e| e.to_string())?;
+
+    if timings.profile_exit {
+        app.exit(0);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -221,45 +262,77 @@ pub fn watch_workspace(
 }
 
 #[tauri::command]
+pub fn watch_open_files(
+    app: AppHandle,
+    state: State<AppState>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let mut guard = state.file_watcher.lock().unwrap();
+    if guard.is_none() {
+        *guard = Some(OpenFileWatcher::new(app)?);
+    }
+    if let Some(ref mut watcher) = *guard {
+        watcher.sync_paths(&paths);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn restore_session(state: State<AppState>) -> Result<RestoredSession, String> {
     let threshold = state.settings.read().unwrap().large_file_threshold_mb;
+    let shadow_dir = state.paths.shadow_dir.clone();
     let (tabs_meta, ws_state) = {
         let conn = state.db.lock().unwrap();
         (list_tabs(&conn)?, get_all_workspace_state(&conn)?)
     };
 
-    let mut restored = Vec::new();
-    for meta in tabs_meta {
-        let mut external_changed = false;
-        let content = if meta.kind == "note" {
-            let note_id = meta.file_path.as_deref().unwrap_or(&meta.id);
-            read_note_doc(&state, note_id)
-                .map(|d| d.content)
-                .unwrap_or_default()
-        } else if meta.is_dirty {
-            if let Some(ref p) = meta.file_path {
-                if let Ok(check) = fs_check_disk(p) {
-                    if check.disk_blake3.as_deref() != meta.disk_blake3.as_deref() {
-                        external_changed = true;
-                    }
-                }
-            }
-            read_shadow(&state.paths.shadow_dir, &meta.id).unwrap_or_default()
-        } else if let Some(ref p) = meta.file_path {
-            match read_file_with_meta(p, Some(&meta.encoding), threshold) {
-                Ok(opened) => opened.content,
-                Err(_) => read_shadow(&state.paths.shadow_dir, &meta.id).unwrap_or_default(),
-            }
-        } else {
-            read_shadow(&state.paths.shadow_dir, &meta.id).unwrap_or_default()
-        };
+    let restored: Vec<RestoredTab> = std::thread::scope(|s| {
+        let handles: Vec<_> = tabs_meta
+            .into_iter()
+            .map(|meta| {
+                let state_ref = &state;
+                let shadow_dir_ref = &shadow_dir;
+                s.spawn(move || {
+                    let mut external_changed = false;
+                    let content = if meta.kind == "image" || meta.kind == "pdf" {
+                        String::new()
+                    } else if meta.kind == "note" {
+                        let note_id = meta.file_path.as_deref().unwrap_or(&meta.id);
+                        read_note_doc(state_ref, note_id)
+                            .map(|d| d.content)
+                            .unwrap_or_default()
+                    } else if meta.is_dirty {
+                        if let Some(ref p) = meta.file_path {
+                            if let Ok(check) = fs_check_disk(p) {
+                                if check.disk_blake3.as_deref() != meta.disk_blake3.as_deref() {
+                                    external_changed = true;
+                                }
+                            }
+                        }
+                        read_shadow(shadow_dir_ref, &meta.id).unwrap_or_default()
+                    } else if let Some(ref p) = meta.file_path {
+                        match read_file_with_meta(p, Some(&meta.encoding), threshold) {
+                            Ok(opened) => opened.content,
+                            Err(_) => read_shadow(shadow_dir_ref, &meta.id).unwrap_or_default(),
+                        }
+                    } else {
+                        read_shadow(shadow_dir_ref, &meta.id).unwrap_or_default()
+                    };
 
-        restored.push(RestoredTab {
-            meta,
-            content,
-            external_changed,
-        });
-    }
+                    RestoredTab {
+                        meta,
+                        content,
+                        external_changed,
+                    }
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect()
+    });
 
     Ok(RestoredSession {
         tabs: restored,
@@ -365,10 +438,15 @@ pub fn read_note(state: State<AppState>, id: String) -> Result<NoteDocument, Str
 
 #[tauri::command]
 pub fn upsert_note(
+    app: AppHandle,
     state: State<AppState>,
     payload: UpsertNotePayload,
 ) -> Result<NoteDocument, String> {
-    upsert_note_doc(&state, payload)
+    let (doc, auto_finalized) = upsert_note_doc(&state, payload)?;
+    if auto_finalized {
+        let _ = app.emit("notes://updated", true);
+    }
+    Ok(doc)
 }
 
 #[tauri::command]

@@ -49,7 +49,12 @@ export function NotesPanel({ width }: NotesPanelProps) {
 
   const handleToggleCheck = async (note: NoteDocument, lineIdx: number) => {
     const updated = await toggleNoteCheckboxLine(note.id, lineIdx);
-    if (updated) {
+    const openTab = useWorkspaceStore
+      .getState()
+      .tabs.find((t) => t.kind === "note" && t.filePath === note.id);
+    if (!updated) {
+      if (openTab) closeTab(openTab.id);
+    } else if (openTab) {
       syncNoteTabContent(updated.id, updated.title, updated.content);
     }
   };
@@ -228,7 +233,7 @@ export function NotesPanel({ width }: NotesPanelProps) {
                   >
                     <button
                       className="solid-btn"
-                      onClick={() => void ackReminder(note.id)}
+                      onClick={() => void handleDismissReminder(note.id)}
                     >
                       确认提醒
                     </button>

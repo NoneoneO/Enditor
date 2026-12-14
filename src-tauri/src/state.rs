@@ -1,3 +1,4 @@
+use crate::fs::watcher::OpenFileWatcher;
 use crate::lsp::manager::LspManager;
 use crate::paths::AppPaths;
 use notify::RecommendedWatcher;
@@ -58,13 +59,29 @@ impl AppSettings {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupTimings {
+    pub profile_enabled: bool,
+    pub profile_exit: bool,
+    pub profile_out: Option<String>,
+    pub boot_epoch_ms: i64,
+    pub paths_ms: f64,
+    pub db_init_ms: f64,
+    pub settings_load_ms: f64,
+    pub notes_sync_ms: f64,
+    pub rust_setup_done_ms: f64,
+}
+
 pub struct AppState {
     pub paths: AppPaths,
     pub db: Mutex<Connection>,
     pub lsp: Arc<LspManager>,
     pub settings: RwLock<AppSettings>,
     pub watcher: Mutex<Option<RecommendedWatcher>>,
+    pub file_watcher: Mutex<Option<OpenFileWatcher>>,
     pub pending_open_files: Mutex<Vec<String>>,
+    pub startup_timings: Mutex<StartupTimings>,
 }
 
 impl AppState {
@@ -73,6 +90,7 @@ impl AppState {
         conn: Connection,
         lsp: Arc<LspManager>,
         settings: AppSettings,
+        startup_timings: StartupTimings,
     ) -> Self {
         Self {
             paths,
@@ -80,7 +98,9 @@ impl AppState {
             lsp,
             settings: RwLock::new(settings),
             watcher: Mutex::new(None),
+            file_watcher: Mutex::new(None),
             pending_open_files: Mutex::new(Vec::new()),
+            startup_timings: Mutex::new(startup_timings),
         }
     }
 }

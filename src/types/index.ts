@@ -101,9 +101,9 @@ export interface NoteDocument {
   remindEnabled: boolean;
   remindRepeat: NoteRemindRepeat;
   remindInterval: number;
-  remindTimes: string[];
   remindDurationMins: number;
   remindAfterAction: NoteRemindAfterAction;
+  remindCompleteOnAllChecked: boolean;
   remindTriggeredAt?: number | null;
   sortOrder: number;
   updatedAt: number;

@@ -34,8 +34,19 @@ export default defineConfig({
           if (id.includes("@codemirror/legacy-modes")) {
             return "codemirror-legacy";
           }
-          if (id.includes("@codemirror/") || id.includes("@lezer/")) {
-            return "codemirror";
+          if (
+            id.includes("@codemirror/state") ||
+            id.includes("@codemirror/view") ||
+            id.includes("@codemirror/commands") ||
+            id.includes("@codemirror/language/") ||
+            id.includes("@codemirror/language\\") ||
+            id.includes("@codemirror/search") ||
+            id.includes("@codemirror/lint") ||
+            id.includes("@lezer/common") ||
+            id.includes("@lezer/highlight") ||
+            id.includes("@lezer/lr")
+          ) {
+            return "codemirror-core";
           }
           if (id.includes("lucide-react") || id.includes("zustand") || id.includes("@tauri-apps/")) {
             return "ui-vendor";

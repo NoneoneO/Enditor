@@ -1,18 +1,14 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { attachGlobalKeybindings, loadKeybindings } from "@/commands/keybindings";
 import { registerCommand } from "@/commands/registry";
 import { CodeEditor } from "@/components/CodeEditor";
-import { CommandPalette } from "@/components/CommandPalette";
-import { DiffEditor } from "@/components/DiffEditor";
 import { ExplorerPanel } from "@/components/ExplorerPanel";
-import { MediaViewer } from "@/components/MediaViewer";
 import { NoteReminderBar } from "@/components/NoteReminderBar";
 import { NotesPanel } from "@/components/NotesPanel";
 import { StatusBar } from "@/components/StatusBar";
 import { TitleBar } from "@/components/TitleBar";
 import { Toolbar } from "@/components/Toolbar";
-import { WeatherDotCanvas } from "@/components/WeatherDotCanvas";
 import { editorActions } from "@/editor/editorActions";
 import { publishDiagnostics } from "@/editor/lspBridge";
 import { isTauriRuntime, tauriApi } from "@/services/tauriApi";
@@ -21,6 +17,19 @@ import { useNotesStore } from "@/stores/notesStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import type { LspDiagnostic } from "@/types";
+
+const CommandPalette = lazy(() =>
+  import("@/components/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
+const DiffEditor = lazy(() =>
+  import("@/components/DiffEditor").then((m) => ({ default: m.DiffEditor }))
+);
+const MediaViewer = lazy(() =>
+  import("@/components/MediaViewer").then((m) => ({ default: m.MediaViewer }))
+);
+const WeatherDotCanvas = lazy(() =>
+  import("@/components/WeatherDotCanvas").then((m) => ({ default: m.WeatherDotCanvas }))
+);
 
 export function App() {
   const {
@@ -61,6 +70,7 @@ export function App() {
   const { loadNotes, createNote, updateNoteContent, markRemindersTriggered } = useNotesStore();
 
   const [isPortable, setIsPortable] = useState(false);
+  const [afterFirstPaint, setAfterFirstPaint] = useState(false);
   const [resolvedWeather, setResolvedWeather] = useState<{
     kind: "sunny" | "cloudy" | "rain" | "snow";
     tempC?: number;
@@ -251,17 +261,87 @@ export function App() {
     const unlisteners: Array<() => void> = [];
 
     void (async () => {
-      await loadSettings();
-      await loadKeybindings();
-      cleanupKeys = attachGlobalKeybindings();
+      const appBootEpochMs = Date.now();
+      let settingsMs = 0;
+      let keybindingsMs = 0;
+      let sessionMs = 0;
 
-      const wsState = await initSession();
-      await initExplorer(wsState);
-      await loadNotes();
+      const tSettings0 = performance.now();
+      const settingsTask = loadSettings().finally(() => {
+        settingsMs = performance.now() - tSettings0;
+      });
+
+      const tKeys0 = performance.now();
+      const keysTask = loadKeybindings().then(() => {
+        cleanupKeys = attachGlobalKeybindings();
+        keybindingsMs = performance.now() - tKeys0;
+      });
+
+      const tSession0 = performance.now();
+      const sessionTask = initSession().finally(() => {
+        sessionMs = performance.now() - tSession0;
+      });
+
+      const [, , wsState] = await Promise.all([settingsTask, keysTask, sessionTask]);
+
+      const waitFirstPaint = () =>
+        new Promise<number>((resolve) => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve(Date.now());
+            });
+          });
+        });
+
+      const firstPaintEpochMs = await waitFirstPaint();
+      setAfterFirstPaint(true);
+
+      let explorerMs = 0;
+      let notesMs = 0;
+      const tExplorer0 = performance.now();
+      const explorerTask = initExplorer(wsState).finally(() => {
+        explorerMs = performance.now() - tExplorer0;
+      });
+      const tNotes0 = performance.now();
+      const notesTask = loadNotes().finally(() => {
+        notesMs = performance.now() - tNotes0;
+      });
 
       if (isTauriRuntime()) {
-        const info = await tauriApi.getAppInfo().catch(() => null);
+        const [info, timings] = await Promise.all([
+          tauriApi.getAppInfo().catch(() => null),
+          tauriApi.getStartupTimings().catch(() => null),
+          explorerTask,
+          notesTask,
+        ]);
         if (info) setIsPortable(info.isPortable);
+
+        if (timings?.profileEnabled) {
+          const htmlStartEpochMs =
+            (window as unknown as { __ENDITOR_HTML_START__?: number }).__ENDITOR_HTML_START__ ??
+            appBootEpochMs;
+          const round = (n: number) => Math.round(n * 100) / 100;
+          const report = {
+            timestamp: new Date().toISOString(),
+            tabCount: useWorkspaceStore.getState().tabs.length,
+            noteCount: useNotesStore.getState().notes.length,
+            rustPathsMs: round(timings.pathsMs),
+            rustDbInitMs: round(timings.dbInitMs),
+            rustSettingsMs: round(timings.settingsLoadMs),
+            rustNotesSyncMs: round(timings.notesSyncMs),
+            rustSetupDoneMs: round(timings.rustSetupDoneMs),
+            webviewBootMs: Math.max(0, htmlStartEpochMs - timings.bootEpochMs),
+            jsParseMountMs: Math.max(0, appBootEpochMs - htmlStartEpochMs),
+            feSettingsMs: round(settingsMs),
+            feKeybindingsMs: round(keybindingsMs),
+            feSessionMs: round(sessionMs),
+            feExplorerMs: round(explorerMs),
+            feNotesMs: round(notesMs),
+            totalToFirstPaintMs: Math.max(0, firstPaintEpochMs - timings.bootEpochMs),
+          };
+          console.info("[Enditor Startup Profile]", report);
+          void tauriApi.reportStartupProfile(report).catch(() => {});
+        }
 
         unlisteners.push(
           await listen<string[]>("app://open-files", async (event) => {
@@ -317,14 +397,56 @@ export function App() {
             if (curRoot) void refreshDir(curRoot);
           })
         );
+
+        let fileChangeTimer: number | undefined;
+        const pendingChangedPaths = new Set<string>();
+        unlisteners.push(
+          await listen<string[]>("fs://files-changed", (event) => {
+            for (const p of event.payload || []) {
+              pendingChangedPaths.add(p);
+            }
+            if (fileChangeTimer) window.clearTimeout(fileChangeTimer);
+            fileChangeTimer = window.setTimeout(() => {
+              const batch = Array.from(pendingChangedPaths);
+              pendingChangedPaths.clear();
+              void useWorkspaceStore.getState().checkExternalChanges(batch);
+            }, 200);
+          })
+        );
       }
     })();
 
+    const onWindowFocus = () => {
+      void useWorkspaceStore.getState().checkExternalChanges();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void useWorkspaceStore.getState().checkExternalChanges();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       cleanupKeys?.();
       unlisteners.forEach((fn) => fn());
     };
-  }, [rootDir]);
+  }, []);
+
+  // Keep backend open-file parent-directory watcher in sync with open file tabs
+  const watchedFilePathsKey = tabs
+    .filter((t) => t.kind === "file" && Boolean(t.filePath))
+    .map((t) => t.filePath as string)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const paths = watchedFilePathsKey ? watchedFilePathsKey.split("|") : [];
+    void tauriApi.watchOpenFiles(paths).catch(() => {});
+  }, [watchedFilePathsKey]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
@@ -360,16 +482,24 @@ export function App() {
         )}
 
         <main className="editor-center">
-          <WeatherDotCanvas
-            mode={settings.weatherBgMode || "auto"}
-            city={settings.weatherCity || ""}
-            theme={settings.theme}
-            paused={Boolean(activeTab?.isLargeFile)}
-            onResolvedWeather={setResolvedWeather}
-          />
+          {afterFirstPaint && (
+            <Suspense fallback={null}>
+              <WeatherDotCanvas
+                mode={settings.weatherBgMode || "auto"}
+                city={settings.weatherCity || ""}
+                theme={settings.theme}
+                paused={Boolean(activeTab?.isLargeFile)}
+                onResolvedWeather={setResolvedWeather}
+              />
+            </Suspense>
+          )}
           {activeTab?.externalChanged && (
             <div className="banner-bar">
-              <span>▲ 检测到磁盘原文件已被外部程序修改，当前展示的是未保存草稿</span>
+              <span>
+                {activeTab.isDirty
+                  ? "▲ 检测到磁盘原文件已被外部程序修改，当前展示的是未保存草稿"
+                  : "▲ 检测到磁盘文件已被外部程序修改"}
+              </span>
               <div className="banner-actions">
                 <button
                   className="ghost-btn"
@@ -387,7 +517,7 @@ export function App() {
                   className="solid-btn"
                   onClick={() => void resolveExternalConflict(activeTab.id, "keep")}
                 >
-                  保留当前草稿
+                  {activeTab.isDirty ? "保留当前草稿" : "忽略"}
                 </button>
               </div>
             </div>
@@ -404,22 +534,26 @@ export function App() {
           )}
 
           {activeTab && activeTab.kind === "diff" && activeTab.diff ? (
-            <DiffEditor
-              tabId={activeTab.id}
-              diff={activeTab.diff}
-              onToggleUnified={() => toggleDiffUnified(activeTab.id)}
-              onChangeLeft={(c) => updateDiffSide(activeTab.id, "left", c)}
-              onChangeRight={(c) => updateDiffSide(activeTab.id, "right", c)}
-              onSaveSide={(side) => void saveDiffSide(activeTab.id, side)}
-            />
+            <Suspense fallback={null}>
+              <DiffEditor
+                tabId={activeTab.id}
+                diff={activeTab.diff}
+                onToggleUnified={() => toggleDiffUnified(activeTab.id)}
+                onChangeLeft={(c) => updateDiffSide(activeTab.id, "left", c)}
+                onChangeRight={(c) => updateDiffSide(activeTab.id, "right", c)}
+                onSaveSide={(side) => void saveDiffSide(activeTab.id, side)}
+              />
+            </Suspense>
           ) : activeTab &&
             (activeTab.kind === "image" || activeTab.kind === "pdf") &&
             activeTab.filePath ? (
-            <MediaViewer
-              kind={activeTab.kind}
-              filePath={activeTab.filePath}
-              title={activeTab.title}
-            />
+            <Suspense fallback={null}>
+              <MediaViewer
+                kind={activeTab.kind}
+                filePath={activeTab.filePath}
+                title={activeTab.title}
+              />
+            </Suspense>
           ) : activeTab ? (
             <CodeEditor
               tab={activeTab}
@@ -456,7 +590,11 @@ export function App() {
       </div>
 
       <StatusBar isPortable={isPortable} resolvedWeather={resolvedWeather} />
-      <CommandPalette />
+      {afterFirstPaint && (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      )}
 
       {pendingCloseTabId && (() => {
         const target = tabs.find((t) => t.id === pendingCloseTabId);

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Bell, BellOff, BellRing, Plus, Trash2, X } from "lucide-react";
+import { Bell, BellOff, BellRing, Trash2 } from "lucide-react";
 import { useNotesStore } from "@/stores/notesStore";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import type { NoteRemindAfterAction, NoteRemindRepeat } from "@/types";
@@ -10,8 +9,6 @@ const REPEAT_UNIT_LABEL: Record<Exclude<NoteRemindRepeat, "none">, string> = {
   weekly: "周",
   monthly: "月",
 };
-
-const THREE_TIMES_DAILY_PRESET = ["09:00", "14:00", "21:00"];
 
 interface NoteReminderBarProps {
   noteId: string;
@@ -29,7 +26,6 @@ function toDatetimeLocalValue(tsSec: number | null): string {
 export function NoteReminderBar({ noteId }: NoteReminderBarProps) {
   const { notes, updateNoteReminderConfig, ackReminder } = useNotesStore();
   const { tabs, closeTab, syncNoteTabContent } = useWorkspaceStore();
-  const [newTime, setNewTime] = useState("09:00");
 
   const note = notes.find((n) => n.id === noteId);
   if (!note) return null;
@@ -38,34 +34,6 @@ export function NoteReminderBar({ noteId }: NoteReminderBarProps) {
   const isEnabled = Boolean(note.remindEnabled && note.remindAt);
   const repeat = note.remindRepeat || "none";
   const interval = Math.max(1, note.remindInterval || 1);
-  const times = note.remindTimes ?? [];
-
-  const handleAddTimeSlot = () => {
-    const cleaned = newTime.trim();
-    if (!/^\d{2}:\d{2}$/.test(cleaned)) return;
-    const nextTimes = Array.from(new Set([...times, cleaned])).sort();
-    void updateNoteReminderConfig(note.id, {
-      remindRepeat: "daily",
-      remindTimes: nextTimes,
-      remindEnabled: true,
-    });
-  };
-
-  const handleRemoveTimeSlot = (slot: string) => {
-    const nextTimes = times.filter((t) => t !== slot);
-    void updateNoteReminderConfig(note.id, {
-      remindTimes: nextTimes,
-    });
-  };
-
-  const handleApplyThreeTimesDaily = () => {
-    void updateNoteReminderConfig(note.id, {
-      remindRepeat: "daily",
-      remindInterval: 1,
-      remindTimes: THREE_TIMES_DAILY_PRESET,
-      remindEnabled: true,
-    });
-  };
 
   const handleDismiss = async () => {
     await ackReminder(note.id);
@@ -174,17 +142,6 @@ export function NoteReminderBar({ noteId }: NoteReminderBarProps) {
           </label>
         )}
 
-        {repeat !== "daily" && (
-          <button
-            type="button"
-            className="ghost-btn note-rem-btn"
-            onClick={handleApplyThreeTimesDaily}
-            title="一键设为每天 09:00 / 14:00 / 21:00 提醒"
-          >
-            一天三次
-          </button>
-        )}
-
         <label className="note-rem-field">
           <span>持续</span>
           <select
@@ -220,6 +177,22 @@ export function NoteReminderBar({ noteId }: NoteReminderBarProps) {
             <option value="delete">便签消失</option>
           </select>
         </label>
+
+        <label
+          className="note-rem-field note-rem-check"
+          title="提醒到达前全部复选框已勾选则跳过提醒并按周期推进；提醒触发中勾选完最后一项自动消除"
+        >
+          <input
+            type="checkbox"
+            checked={Boolean(note.remindCompleteOnAllChecked)}
+            onChange={(e) =>
+              void updateNoteReminderConfig(note.id, {
+                remindCompleteOnAllChecked: e.target.checked,
+              })
+            }
+          />
+          <span>所有任务完成时自动消除提醒</span>
+        </label>
       </div>
 
       <div className="note-reminder-group">
@@ -243,53 +216,6 @@ export function NoteReminderBar({ noteId }: NoteReminderBarProps) {
           </button>
         )}
       </div>
-
-      {repeat === "daily" && (
-        <div className="note-rem-times-row">
-          <span className="note-rem-times-label">每日时间点</span>
-          <div className="note-rem-chips">
-            {times.length === 0 ? (
-              <span className="note-rem-times-hint">默认按上方时间点每日一次</span>
-            ) : (
-              times.map((slot) => (
-                <span key={slot} className="note-rem-chip">
-                  {slot}
-                  <button
-                    type="button"
-                    className="note-rem-chip-del"
-                    onClick={() => handleRemoveTimeSlot(slot)}
-                    title={`移除 ${slot}`}
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ))
-            )}
-          </div>
-          <input
-            type="time"
-            className="note-rem-input note-rem-time-input"
-            value={newTime}
-            onChange={(e) => setNewTime(e.target.value)}
-          />
-          <button
-            type="button"
-            className="ghost-btn note-rem-btn"
-            onClick={handleAddTimeSlot}
-            title="添加每日提醒时间点"
-          >
-            <Plus size={11} /> 添加
-          </button>
-          <button
-            type="button"
-            className="ghost-btn note-rem-btn"
-            onClick={handleApplyThreeTimesDaily}
-            title="设为每天 09:00 / 14:00 / 21:00"
-          >
-            一天三次
-          </button>
-        </div>
-      )}
     </div>
   );
 }

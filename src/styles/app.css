@@ -846,65 +846,16 @@ body,
   outline: none;
 }
 
-.note-rem-times-row {
-  flex-basis: 100%;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--border-subtle);
-}
-
-.note-rem-times-label {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.note-rem-times-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.note-rem-chips {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.note-rem-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sharp);
-  background: var(--bg-editor);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
-.note-rem-chip-del {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
+.note-rem-check {
   cursor: pointer;
-}
-
-.note-rem-chip-del:hover {
+  user-select: none;
   color: var(--text-primary);
 }
 
-.note-rem-time-input {
-  width: 84px;
-  font-family: var(--font-mono);
+.note-rem-check input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--accent-active-bg);
+  cursor: pointer;
 }
 
 /* Subtle Animated Dot-Matrix Weather Backdrop */

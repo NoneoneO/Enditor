@@ -263,6 +263,41 @@
   color: var(--text-muted);
 }
 
+.cm-md-image-wrap {
+  display: inline-block;
+  max-width: 100%;
+  margin: 6px 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.cm-md-image {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  background: var(--bg-sidebar);
+}
+
+.cm-md-image-loading,
+.cm-md-image-error {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sharp);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.cm-md-image-error {
+  color: var(--text-muted);
+}
+
 /* Search Panel (Top, Chinese, Unified Enditor Style) */
 .cm-editor .cm-panels {
   background-color: var(--bg-sidebar) !important;

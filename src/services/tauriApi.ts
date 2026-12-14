@@ -27,6 +27,20 @@ async function safeInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
 export const tauriApi = {
   getAppInfo: () =>
     safeInvoke<{ version: string; isPortable: boolean; dataDir: string }>("get_app_info"),
+  getStartupTimings: () =>
+    safeInvoke<{
+      profileEnabled: boolean;
+      profileExit: boolean;
+      profileOut: string | null;
+      bootEpochMs: number;
+      pathsMs: number;
+      dbInitMs: number;
+      settingsLoadMs: number;
+      notesSyncMs: number;
+      rustSetupDoneMs: number;
+    }>("get_startup_timings"),
+  reportStartupProfile: (report: Record<string, unknown>) =>
+    safeInvoke<void>("report_startup_profile", { report }),
   takePendingOpenFiles: () => safeInvoke<string[]>("take_pending_open_files"),
 
   getSettings: () => safeInvoke<AppSettings>("get_settings"),
@@ -69,6 +83,7 @@ export const tauriApi = {
   deleteFsEntry: (path: string) => safeInvoke<void>("delete_fs_entry", { path }),
   revealInExplorer: (path: string) => safeInvoke<void>("reveal_in_explorer", { path }),
   watchWorkspace: (rootDir: string) => safeInvoke<void>("watch_workspace", { rootDir }),
+  watchOpenFiles: (paths: string[]) => safeInvoke<void>("watch_open_files", { paths }),
 
   restoreSession: () => safeInvoke<RestoredSession>("restore_session"),
   saveTabMeta: (tab: TabMeta) => safeInvoke<void>("save_tab_meta", { tab }),
@@ -100,9 +115,9 @@ export const tauriApi = {
     remindEnabled?: boolean;
     remindRepeat?: string;
     remindInterval?: number;
-    remindTimes?: string[];
     remindDurationMins?: number;
     remindAfterAction?: string;
+    remindCompleteOnAllChecked?: boolean;
     sortOrder?: number;
   }) => safeInvoke<NoteDocument>("upsert_note", { payload }),
   deleteNote: (id: string) => safeInvoke<void>("delete_note", { id }),

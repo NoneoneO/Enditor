@@ -50,8 +50,7 @@ Var EnditorOptAssocState
 
     ${NSD_CreateCheckbox} 0 28u 100% 16u "在资源管理器右键菜单中添加「使用 Enditor 打开」"
     Pop $EnditorOptContextCheckbox
-    ${If} $EnditorOptContextState == ""
-    ${OrIf} $EnditorOptContextState == ${BST_CHECKED}
+    ${If} $EnditorOptContextState == ${BST_CHECKED}
       ${NSD_Check} $EnditorOptContextCheckbox
     ${EndIf}
 

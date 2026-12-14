@@ -21,7 +21,15 @@ pub fn list_notes(conn: &Connection) -> Result<Vec<NoteMeta>, String> {
             "SELECT id, file_path, title, excerpt, pinned, remind_at, remind_status, sort_order, updated_at
              FROM notes_index
              ORDER BY
-               CASE WHEN remind_status = 'triggered' THEN 0 ELSE 1 END ASC,
+               CASE
+                 WHEN remind_status = 'triggered' THEN 0
+                 WHEN remind_status = 'scheduled' AND remind_at IS NOT NULL THEN 1
+                 ELSE 2
+               END ASC,
+               CASE
+                 WHEN remind_status IN ('triggered', 'scheduled') THEN COALESCE(remind_at, 9223372036854775807)
+                 ELSE 0
+               END ASC,
                pinned DESC,
                sort_order ASC,
                updated_at DESC",
