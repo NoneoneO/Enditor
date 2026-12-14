@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的标签（需已存在，例如 v0.2.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 构建并发布
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 校验标签与版本号一致
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne "v$ver") {
+            Write-Host "标签: $tag"
+            Write-Host "package.json 版本: $ver"
+            Write-Error "标签名必须为 v$ver，请先同步 package.json / Cargo.toml / tauri.conf.json 的版本号。"
+            exit 1
+          }
+          Write-Host "版本校验通过: $tag"
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 构建并发布
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Enditor ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: |
+            见下方 Assets 下载：
+
+            - `Enditor_*_x64-setup.exe`：NSIS 安装版（当前用户安装，无需管理员权限）
+            - `Enditor_portable_*_x64.zip`：绿色便携版，解压后把 `Enditor.exe` 放到任意目录即可运行；同级建空目录 `data/` 或空文件 `portable.flag` 可启用就地保存配置。
+          releaseDraft: true
+          prerelease: false
+
+      - name: 打包并上传便携版
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $zip = "Enditor_portable_$($tag.TrimStart('v'))_x64.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "src-tauri\target\release\enditor.exe" (Join-Path $stage "Enditor.exe")
+          Compress-Archive -Path (Join-Path $stage "Enditor.exe") -DestinationPath $zip -Force
+          gh release upload $tag $zip --clobber
