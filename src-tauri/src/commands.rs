@@ -129,7 +129,11 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 #[tauri::command]
 pub fn save_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
     settings.save(&state.paths.settings_path)?;
+    let minimize_to_tray = settings.minimize_to_tray;
     *state.settings.write().unwrap() = settings;
+    if let Some(item) = state.tray_minimize_item.lock().unwrap().as_ref() {
+        let _ = item.set_checked(minimize_to_tray);
+    }
     Ok(())
 }
 

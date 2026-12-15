@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { BellRing, Cloud, CloudRain, CloudSnow, Minus, Moon, Plus, Sun, Type } from "lucide-react";
-import type { WeatherBgMode } from "@/types";
+import {
+  BellRing,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  Flame,
+  Minus,
+  Moon,
+  Plus,
+  Sun,
+  Type,
+  Wind,
+} from "lucide-react";
+import type { DotSkyWeatherKind, WeatherBgMode } from "@/types";
 import {
   detectLspLanguage,
   getDiagnosticsCount,
@@ -40,16 +55,30 @@ const FONT_PRESETS: Array<{ label: string; value: string; hint: string }> = [
 
 const WEATHER_MODES: Array<{ value: WeatherBgMode; label: string }> = [
   { value: "auto", label: "自动" },
-  { value: "sunny", label: "晴" },
-  { value: "cloudy", label: "多云" },
-  { value: "rain", label: "雨" },
-  { value: "snow", label: "雪" },
+  { value: "clear", label: "晴朗" },
+  { value: "partly", label: "多云" },
+  { value: "cloud", label: "阴天" },
+  { value: "drizzle", label: "小雨" },
+  { value: "rain", label: "中雨" },
+  { value: "storm", label: "雷暴" },
+  { value: "snow", label: "下雪" },
+  { value: "sleet", label: "雨夹雪" },
+  { value: "mist", label: "大雾" },
+  { value: "windy", label: "大风" },
+  { value: "heat", label: "炎热" },
   { value: "off", label: "关闭" },
 ];
 
+function normalizeWeatherMode(mode?: WeatherBgMode): WeatherBgMode {
+  if (!mode) return "auto";
+  if (mode === "sunny") return "clear";
+  if (mode === "cloudy") return "partly";
+  return mode;
+}
+
 interface StatusBarProps {
   isPortable: boolean;
-  resolvedWeather?: { kind: "sunny" | "cloudy" | "rain" | "snow"; tempC?: number; cityLabel?: string } | null;
+  resolvedWeather?: { kind: DotSkyWeatherKind; tempC?: number; cityLabel?: string } | null;
 }
 
 export function StatusBar({ isPortable, resolvedWeather }: StatusBarProps) {
@@ -102,17 +131,18 @@ export function StatusBar({ isPortable, resolvedWeather }: StatusBarProps) {
     };
   }, [encodingMenuOpen, fontMenuOpen, weatherMenuOpen]);
 
+  const normalizedMode = normalizeWeatherMode(settings.weatherBgMode);
   const effectiveWeather =
-    settings.weatherBgMode === "off"
+    normalizedMode === "off"
       ? "off"
-      : settings.weatherBgMode === "auto"
-        ? resolvedWeather?.kind || "cloudy"
-        : settings.weatherBgMode;
+      : normalizedMode === "auto"
+        ? resolvedWeather?.kind || "partly"
+        : normalizedMode;
 
   const weatherLabel =
-    settings.weatherBgMode === "off"
+    normalizedMode === "off"
       ? "背景关"
-      : settings.weatherBgMode === "auto" && resolvedWeather?.tempC !== undefined
+      : normalizedMode === "auto" && resolvedWeather?.tempC !== undefined
         ? `${WEATHER_MODES.find((m) => m.value === effectiveWeather)?.label ?? "多云"} ${resolvedWeather.tempC}°`
         : WEATHER_MODES.find((m) => m.value === effectiveWeather)?.label ?? "天气";
 
@@ -258,12 +288,22 @@ export function StatusBar({ isPortable, resolvedWeather }: StatusBarProps) {
           }}
           title="动态点阵天气背景设置"
         >
-          {effectiveWeather === "sunny" ? (
+          {effectiveWeather === "clear" ? (
             <Sun size={11} />
+          ) : effectiveWeather === "drizzle" ? (
+            <CloudDrizzle size={11} />
           ) : effectiveWeather === "rain" ? (
             <CloudRain size={11} />
-          ) : effectiveWeather === "snow" ? (
+          ) : effectiveWeather === "storm" ? (
+            <CloudLightning size={11} />
+          ) : effectiveWeather === "snow" || effectiveWeather === "sleet" ? (
             <CloudSnow size={11} />
+          ) : effectiveWeather === "mist" ? (
+            <CloudFog size={11} />
+          ) : effectiveWeather === "windy" ? (
+            <Wind size={11} />
+          ) : effectiveWeather === "heat" ? (
+            <Flame size={11} />
           ) : (
             <Cloud size={11} />
           )}
@@ -278,17 +318,17 @@ export function StatusBar({ isPortable, resolvedWeather }: StatusBarProps) {
       {weatherMenuOpen && (
         <div
           className="status-popover"
-          style={{ right: 12, bottom: 26, width: 250 }}
+          style={{ right: 12, bottom: 26, width: 276 }}
         >
           <div style={{ fontWeight: 700, marginBottom: 6 }}>
             ■ 点阵天气背景
-            {settings.weatherBgMode === "auto" && resolvedWeather?.cityLabel
+            {normalizedMode === "auto" && resolvedWeather?.cityLabel
               ? ` (${resolvedWeather.cityLabel})`
               : ""}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 4 }}>
             {WEATHER_MODES.map((m) => {
-              const activeMode = (settings.weatherBgMode || "auto") === m.value;
+              const activeMode = normalizedMode === m.value;
               return (
                 <button
                   key={m.value}

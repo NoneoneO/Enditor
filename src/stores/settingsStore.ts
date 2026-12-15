@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   tabSize: 2,
   wordWrap: true,
   largeFileThresholdMB: 10,
+  minimizeToTray: true,
   recentFilesEnabled: true,
   recentFilesLimit: 30,
   showToolbar: true,

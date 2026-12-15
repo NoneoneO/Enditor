@@ -1,42 +1,306 @@
 import { useEffect, useRef, useState } from "react";
-import type { WeatherBgMode } from "@/types";
+import type { DotSkyWeatherKind, WeatherBgMode } from "@/types";
 
-type ActiveWeatherKind = "sunny" | "cloudy" | "rain" | "snow";
+type WeatherLayer =
+  | "off"
+  | "sun"
+  | "heat"
+  | "snow"
+  | "rain"
+  | "bolt"
+  | "cloud"
+  | "cloudDark"
+  | "fog"
+  | "wind";
+
+interface WeatherCloud {
+  x: number;
+  y: number;
+  size: number;
+  dark?: boolean;
+}
+
+interface WeatherSky {
+  clouds?: WeatherCloud[];
+  overcast?: boolean;
+  rain?: number;
+  snow?: number;
+  thunder?: boolean;
+  mist?: number;
+  wind?: number;
+  windFrom?: 1 | -1;
+  heat?: number;
+}
 
 interface WeatherDotCanvasProps {
   mode: WeatherBgMode;
   city: string;
   theme: "light" | "dark";
   paused?: boolean;
-  onResolvedWeather?: (info: { kind: ActiveWeatherKind; tempC?: number; cityLabel?: string }) => void;
+  onResolvedWeather?: (info: {
+    kind: DotSkyWeatherKind;
+    tempC?: number;
+    cityLabel?: string;
+  }) => void;
 }
 
-const CACHE_KEY = "enditor_weather_cache_v1";
+const CACHE_KEY = "enditor_weather_cache_v2";
 const CACHE_TTL_MS = 30 * 60 * 1000;
 
-function mapWmoCodeToKind(code: number): ActiveWeatherKind {
-  if (code === 0 || code === 1) return "sunny";
-  if (code === 2 || code === 3 || code === 45 || code === 48) return "cloudy";
-  if (
-    (code >= 71 && code <= 77) ||
-    code === 85 ||
-    code === 86
-  ) {
-    return "snow";
+// DotSky dot-matrix dimensions: 8px pitch, 6px square dot, 1px offset, 3 FPS
+const PITCH = 8;
+const DOT = 6;
+const OFFSET = (PITCH - DOT) / 2;
+const COLS = 40;
+const ROWS = 24;
+const FRAME_MS = 333; // 3 FPS
+
+const WEATHER_SKIES: Record<DotSkyWeatherKind, WeatherSky> = {
+  clear: {},
+  partly: {
+    clouds: [
+      { x: 0.2, y: 0.34, size: 3 },
+      { x: 0.62, y: 0.56, size: 5 },
+    ],
+  },
+  cloud: {
+    overcast: true,
+    clouds: [
+      { x: 0.12, y: 0.26, size: 4 },
+      { x: 0.48, y: 0.46, size: 5, dark: true },
+      { x: 0.82, y: 0.24, size: 4 },
+      { x: 0.66, y: 0.7, size: 3 },
+    ],
+  },
+  drizzle: {
+    overcast: true,
+    rain: 0.3,
+    clouds: [
+      { x: 0.3, y: 0.22, size: 5 },
+      { x: 0.75, y: 0.3, size: 4 },
+    ],
+  },
+  rain: {
+    overcast: true,
+    rain: 0.6,
+    clouds: [
+      { x: 0.24, y: 0.22, size: 5, dark: true },
+      { x: 0.7, y: 0.3, size: 5, dark: true },
+    ],
+  },
+  storm: {
+    overcast: true,
+    rain: 1,
+    thunder: true,
+    wind: 0.5,
+    clouds: [
+      { x: 0.14, y: 0.2, size: 6, dark: true },
+      { x: 0.52, y: 0.26, size: 6, dark: true },
+      { x: 0.9, y: 0.18, size: 5, dark: true },
+    ],
+  },
+  snow: {
+    overcast: true,
+    snow: 0.8,
+    clouds: [
+      { x: 0.25, y: 0.18, size: 5 },
+      { x: 0.74, y: 0.24, size: 4 },
+    ],
+  },
+  sleet: {
+    overcast: true,
+    snow: 0.4,
+    rain: 0.4,
+    clouds: [
+      { x: 0.26, y: 0.2, size: 5, dark: true },
+      { x: 0.72, y: 0.26, size: 4 },
+    ],
+  },
+  mist: { mist: 0.8 },
+  windy: { wind: 0.9, clouds: [{ x: 0.42, y: 0.3, size: 3 }] },
+  heat: { heat: 1 },
+};
+
+const LAYERS: WeatherLayer[] = [
+  "off",
+  "sun",
+  "heat",
+  "snow",
+  "rain",
+  "bolt",
+  "cloud",
+  "cloudDark",
+  "fog",
+  "wind",
+];
+
+const wrap = (v: number, n: number) => ((v % n) + n) % n;
+const clamp = (v: number | undefined) => Math.min(1, Math.max(0, v ?? 0));
+
+function buildDotSkyPaths(kind: DotSkyWeatherKind, tick: number): Record<WeatherLayer, string> {
+  const sky = WEATHER_SKIES[kind];
+  const grid = new Map<string, WeatherLayer>();
+  const hz = ROWS;
+  const big = COLS > 30;
+
+  const put = (x: number, y: number, layer: WeatherLayer) => {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (rx < 0 || ry < 0 || rx >= COLS || ry >= hz) return;
+    grid.set(`${rx},${ry}`, layer);
+  };
+
+  const rain = clamp(sky.rain);
+  const snow = clamp(sky.snow);
+  const mist = clamp(sky.mist);
+  const wind = clamp(sky.wind);
+  const heat = clamp(sky.heat);
+  const dir = sky.windFrom ?? 1;
+  const covered = Boolean(sky.overcast);
+
+  // Compact static 5x5 sun in top-right corner when not overcast (no rays, no animation)
+  if (!covered) {
+    const sx = COLS - 8;
+    const sy = 6;
+    const r = 2.1;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        if (dx * dx + dy * dy <= r * r + 0.2) {
+          put(sx + dx, sy + dy, "sun");
+        }
+      }
+    }
   }
-  if (
-    (code >= 51 && code <= 67) ||
-    (code >= 80 && code <= 82) ||
-    code >= 95
-  ) {
-    return "rain";
+
+  if (heat > 0) {
+    for (let x = 1; x < COLS; x += Math.max(2, Math.round(6 - heat * 2))) {
+      for (let y = hz - Math.round(3 + heat * 4); y < hz; y++) {
+        if (wrap(y + tick, 3) === 0) put(x + wrap(y + tick, 2), y, "heat");
+      }
+    }
   }
-  return "cloudy";
+
+  if (snow > 0) {
+    const flakes = Math.round(snow * (big ? 38 : 15));
+    for (let f = 0; f < flakes; f++) {
+      const sway =
+        Math.round(Math.sin(tick / 3 + f)) +
+        dir * Math.round((wind * 3 * Math.floor(tick / 2)) / 2);
+      put(wrap(f * 13 + sway, COLS), wrap(f * 7 + Math.floor(tick / 2), hz), "snow");
+    }
+  }
+
+  const drift = dir * tick * (0.25 + wind * 0.7);
+  const clouds = (sky.clouds ?? []).map((c) => {
+    const w = Math.max(2, Math.round(c.size * (0.55 + (0.45 * COLS) / 46)));
+    const cx = wrap(Math.round(c.x * COLS + drift), COLS + 2 * w + 4) - w - 2;
+    return {
+      cx,
+      cy: Math.round(c.y * hz),
+      w,
+      layer: (c.dark ? "cloudDark" : "cloud") as WeatherLayer,
+    };
+  });
+
+  if (rain > 0) {
+    const step = rain > 0.7 ? 1 : 2;
+    const fast = rain > 0.7 ? 2 : 1;
+    const gap = rain < 0.4 ? 6 : 4;
+    const slant = rain > 0.7 || wind > 0.4;
+    for (const { cx, cy, w } of clouds) {
+      for (let x = cx - w + 1; x <= cx + w - 1; x++) {
+        if (wrap(x, step) !== 0) continue;
+        for (let y = cy + 2; y < hz; y++) {
+          if (wrap(y - tick * fast + x * 3, gap) === 0) {
+            put(x - (slant ? dir * wrap(y, 2) : 0), y, "rain");
+          }
+        }
+      }
+    }
+  }
+
+  if (sky.thunder && clouds.length && wrap(tick, 18) < 3 && wrap(tick, 18) !== 1) {
+    const c0 = clouds[1] ?? clouds[0];
+    let lx = c0.cx;
+    for (let y = c0.cy + 2, step = 0; y < hz; y++, step++) {
+      lx += wrap(step, 6) < 3 ? -1 : 1;
+      put(lx, y, "bolt");
+      put(lx + 1, y, "bolt");
+    }
+  }
+
+  for (const { cx, cy, w, layer } of clouds) {
+    for (let x = cx - w + 1; x <= cx + w - 1; x++) put(x, cy + 1, layer);
+    for (let x = cx - w; x <= cx + w; x++) put(x, cy, layer);
+    for (let x = cx - w + 1; x <= cx + w - 2; x++) put(x, cy - 1, layer);
+    for (let x = cx - 1; x <= cx + 2; x++) put(x, cy - 2, layer);
+    put(cx - w + 2, cy - 2, layer);
+    put(cx - w + 3, cy - 2, layer);
+    put(cx, cy - 3, layer);
+    put(cx + 1, cy - 3, layer);
+  }
+
+  if (mist > 0) {
+    const bands = [2, 5, 8, 11].slice(0, Math.max(1, Math.round(mist * 4)));
+    bands.forEach((d, i) => {
+      const way = i % 2 ? -1 : 1;
+      for (let x = 0; x < COLS; x++) {
+        if (wrap(x + way * Math.floor(tick / 2) + i * 3, 9) < 5) {
+          put(x, hz - d, "fog");
+        }
+      }
+    });
+  }
+
+  if (wind > 0.3) {
+    const gusts = Math.round(wind * (big ? 8 : 4));
+    for (let g = 0; g < gusts; g++) {
+      const wy = 2 + wrap(g * 5, hz - 4);
+      const len = 3 + (g % 3);
+      const wx =
+        dir > 0
+          ? wrap(g * 17 + tick * 2, COLS + 8) - 4
+          : COLS - (wrap(g * 17 + tick * 2, COLS + 8) - 4) - len;
+      for (let k = 0; k < len; k++) put(wx + k, wy, "wind");
+      put(dir > 0 ? wx + len : wx - 1, wy - 1, "wind");
+    }
+  }
+
+  const out = Object.fromEntries(LAYERS.map((l) => [l, ""])) as Record<WeatherLayer, string>;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const layer = grid.get(`${x},${y}`) ?? "off";
+      out[layer] += `M${x * PITCH + OFFSET} ${y * PITCH + OFFSET}h${DOT}v${DOT}h-${DOT}Z`;
+    }
+  }
+  return out;
+}
+
+function mapWmoCodeToKind(code: number, tempC?: number, windKmh?: number): DotSkyWeatherKind {
+  if (code >= 95) return "storm";
+  if (code === 66 || code === 67 || code === 77) return "sleet";
+  if ((code >= 71 && code <= 75) || code === 85 || code === 86) return "snow";
+  if ((code >= 61 && code <= 65) || (code >= 80 && code <= 82)) return "rain";
+  if (code >= 51 && code <= 57) return "drizzle";
+  if (code === 45 || code === 48) return "mist";
+  if (code === 3) return "cloud";
+  if (code === 1 || code === 2) return "partly";
+  if (typeof tempC === "number" && tempC >= 35) return "heat";
+  if (typeof windKmh === "number" && windKmh >= 35) return "windy";
+  return "clear";
+}
+
+function normalizeActiveKind(mode: WeatherBgMode, autoKind: DotSkyWeatherKind): DotSkyWeatherKind | null {
+  if (mode === "off") return null;
+  if (mode === "auto") return autoKind;
+  if (mode === "sunny") return "clear";
+  if (mode === "cloudy") return "partly";
+  return mode;
 }
 
 async function fetchAutoWeather(
   city: string
-): Promise<{ kind: ActiveWeatherKind; tempC?: number; cityLabel?: string } | null> {
+): Promise<{ kind: DotSkyWeatherKind; tempC?: number; cityLabel?: string } | null> {
   const normalizedCity = city.trim();
   try {
     const rawCache = localStorage.getItem(CACHE_KEY);
@@ -44,7 +308,7 @@ async function fetchAutoWeather(
       const parsed = JSON.parse(rawCache) as {
         city: string;
         ts: number;
-        kind: ActiveWeatherKind;
+        kind: DotSkyWeatherKind;
         tempC?: number;
         cityLabel?: string;
       };
@@ -78,7 +342,6 @@ async function fetchAutoWeather(
         }
       }
     } else {
-      // Lightweight IP-based approximate coordinates (falls back gracefully if blocked/offline)
       const ipRes = await fetch("https://get.geojs.io/v1/ip/geo.json").catch(() => null);
       if (ipRes && ipRes.ok) {
         const ipData = (await ipRes.json()) as {
@@ -97,18 +360,22 @@ async function fetchAutoWeather(
     }
 
     const wRes = await fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto`
     );
     if (!wRes.ok) return null;
     const wData = (await wRes.json()) as {
-      current?: { temperature_2m?: number; weather_code?: number };
+      current?: { temperature_2m?: number; weather_code?: number; wind_speed_10m?: number };
     };
     const code = wData.current?.weather_code ?? 2;
     const tempC =
       typeof wData.current?.temperature_2m === "number"
         ? Math.round(wData.current.temperature_2m)
         : undefined;
-    const kind = mapWmoCodeToKind(code);
+    const windKmh =
+      typeof wData.current?.wind_speed_10m === "number"
+        ? wData.current.wind_speed_10m
+        : undefined;
+    const kind = mapWmoCodeToKind(code, tempC, windKmh);
     const result = { kind, tempC, cityLabel };
 
     try {
@@ -126,8 +393,9 @@ async function fetchAutoWeather(
 }
 
 /**
- * Whisper-quiet Nothing OS / Teenage Engineering style animated dot-matrix weather backdrop.
- * Throttled to ~14 FPS and auto-paused when hidden or disabled so CPU stays negligible.
+ * Full 11-mode DotSky dot-matrix weather backdrop:
+ * 8px pitch / 6px crisp square dots, 3 FPS, 20% opacity, tinted palette,
+ * dot-grid backdrop, 225deg soft edge feathering, and a static 5x5 sun with no rays/glow.
  */
 export function WeatherDotCanvas({
   mode,
@@ -136,8 +404,8 @@ export function WeatherDotCanvas({
   paused = false,
   onResolvedWeather,
 }: WeatherDotCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [autoKind, setAutoKind] = useState<ActiveWeatherKind>("cloudy");
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [autoKind, setAutoKind] = useState<DotSkyWeatherKind>("partly");
   const onResolvedRef = useRef(onResolvedWeather);
   onResolvedRef.current = onResolvedWeather;
 
@@ -162,194 +430,58 @@ export function WeatherDotCanvas({
     };
   }, [mode, city]);
 
-  const activeKind: ActiveWeatherKind | null =
-    mode === "off" ? null : mode === "auto" ? autoKind : mode;
+  const activeKind = normalizeActiveKind(mode, autoKind);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !activeKind || paused) return;
+    const svg = svgRef.current;
+    if (!svg || !activeKind || paused) return;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const pathMap = new Map<WeatherLayer, SVGPathElement>();
+    for (const layer of LAYERS) {
+      const el = svg.querySelector<SVGPathElement>(`path[data-layer="${layer}"]`);
+      if (el) pathMap.set(layer, el);
+    }
 
-    let width = 0;
-    let height = 0;
-    let cols = 0;
-    let rows = 0;
-    const GAP = 16;
-
-    const resize = () => {
-      const parent = canvas.parentElement;
-      if (!parent) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = parent.clientWidth;
-      height = parent.clientHeight;
-      canvas.width = Math.max(1, Math.floor(width * dpr));
-      canvas.height = Math.max(1, Math.floor(height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      cols = Math.ceil(width / GAP) + 1;
-      rows = Math.ceil(height / GAP) + 1;
-    };
-
-    resize();
-    const ro = new ResizeObserver(resize);
-    if (canvas.parentElement) ro.observe(canvas.parentElement);
-
-    // Deterministic pseudo-random helper for grid cells
-    const hash2D = (x: number, y: number) => {
-      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-      return n - Math.floor(n);
-    };
-
-    const MINI_GLYPHS: Record<ActiveWeatherKind, string[]> = {
-      sunny: ["00100", "01110", "11111", "01110", "00100"],
-      cloudy: ["00000", "01100", "11110", "11111", "00000"],
-      rain: ["01110", "11111", "00000", "10101", "01010"],
-      snow: ["10101", "01110", "11011", "01110", "10101"],
-    };
-
-    const sampleField = (
-      kind: ActiveWeatherKind,
-      col: number,
-      row: number,
-      totalCols: number,
-      totalRows: number,
-      t: number
-    ) => {
-      const nx = totalCols > 1 ? col / (totalCols - 1) : 0;
-      const ny = totalRows > 1 ? row / (totalRows - 1) : 0;
-
-      if (kind === "sunny") {
-        const dx = 1.08 - nx;
-        const dy = ny + 0.08;
-        const dist = Math.hypot(dx, dy);
-        const angle = Math.atan2(dy, dx);
-        const ray = 0.5 + 0.5 * Math.sin(angle * 7 - t * 0.55);
-        const breath = 0.5 + 0.5 * Math.sin(dist * 7 - t * 0.9);
-        const falloff = Math.max(0, 1 - dist * 0.85);
-        const val = falloff * (0.38 + 0.36 * ray + 0.26 * breath);
-        const warm = falloff > 0.35 && ray * 0.6 + breath * 0.4 > 0.58;
-        return { v: val, warm };
-      }
-
-      if (kind === "cloudy") {
-        const w1 = Math.sin(nx * 5.2 - t * 0.32 + Math.sin(ny * 3.1) * 0.9);
-        const w2 = Math.cos(nx * 2.9 - t * 0.18 + ny * 4.4);
-        const raw = (w1 * 0.55 + w2 * 0.45 + 1) * 0.5;
-        const band = Math.pow(Math.max(0, raw - 0.18) / 0.82, 1.5);
-        return { v: band, warm: false };
-      }
-
-      if (kind === "rain") {
-        const slant = 0.28;
-        const colKey = Math.floor(col + row * slant);
-        const seed = hash2D(colKey, 13.7);
-        const speed = 4.2 + seed * 3.8;
-        const period = 10 + Math.floor(seed * 9);
-        const phase = (((row - t * speed + seed * 37) % period) + period) % period;
-        const trailLen = 4.2;
-        if (phase < trailLen) {
-          const head = 1 - phase / trailLen;
-          return { v: 0.18 + head * 0.82, warm: false };
-        }
-        return { v: 0.05, warm: false };
-      }
-
-      const driftX = Math.sin(t * 0.65 + row * 0.35) * 0.6;
-      const cellX = Math.round(col - driftX);
-      const speed = 1.05 + hash2D(cellX, 7.1) * 0.8;
-      const period = 11 + Math.floor(hash2D(cellX, 29.3) * 8);
-      const offset = hash2D(cellX, 53.9) * period;
-      const pos = (((row - t * speed + offset) % period) + period) % period;
-      const distToFlake = Math.min(pos, period - pos);
-      if (distToFlake < 0.72) {
-        const twinkle = 0.65 + 0.35 * Math.sin(t * 2.4 + cellX * 1.7);
-        return { v: (1 - distToFlake / 0.72) * twinkle, warm: false };
-      }
-      return { v: 0.04, warm: false };
-    };
-
-    let rafId = 0;
-    let lastDraw = 0;
-    const FRAME_MS = 72; // ~14 FPS
-
-    const isDark = theme === "dark";
-    const baseRgb = isDark ? "230, 234, 242" : "20, 22, 26";
-    const warmRgb = isDark ? "255, 230, 0" : "212, 178, 0";
-    const rainRgb = isDark ? "148, 178, 214" : "48, 76, 114";
-    const mult = isDark ? 1.15 : 1.0;
-
-    const draw = (now: number) => {
-      rafId = window.requestAnimationFrame(draw);
-      if (document.hidden || now - lastDraw < FRAME_MS) return;
-      lastDraw = now;
-
-      const t = now * 0.001;
-      ctx.clearRect(0, 0, width, height);
-
-      const halfW = width * 0.5;
-      const halfH = height * 0.5;
-      const startCol = Math.max(0, Math.floor(halfW / GAP));
-      const endRow = Math.min(rows, Math.ceil(halfH / GAP) + 1);
-
-      // Scheme D: top-right quarter only with smooth fade toward quarter boundary
-      for (let r = 0; r < endRow; r++) {
-        const y = r * GAP + 8;
-        if (y > halfH) continue;
-        const qy = 1 - y / Math.max(1, halfH);
-
-        for (let c = startCol; c < cols; c++) {
-          const x = c * GAP + 8;
-          if (x < halfW) continue;
-          const qx = (x - halfW) / Math.max(1, halfW);
-          const edgeMask = Math.min(1, Math.pow(qx * qy, 0.55) * 1.15);
-          if (edgeMask < 0.02) continue;
-
-          const sample = sampleField(activeKind, c, r, cols, rows, t);
-          const v = sample.v * edgeMask;
-
-          const colorRgb = sample.warm
-            ? warmRgb
-            : activeKind === "rain" && sample.v > 0.25
-              ? rainRgb
-              : baseRgb;
-
-          const alpha = Math.min(0.45, (0.016 + v * 0.088) * mult);
-          const radius = 0.9 + v * 1.55;
-          ctx.fillStyle = `rgba(${colorRgb}, ${alpha.toFixed(4)})`;
-          ctx.beginPath();
-          ctx.arc(x, y, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // Subtle 5x5 dot-matrix weather emblem in top-right corner
-      const glyph = MINI_GLYPHS[activeKind];
-      const gStep = 6;
-      const startX = width - 18 - 5 * gStep;
-      const startY = 16;
-      const pulse = 0.78 + 0.22 * Math.sin(t * 1.6);
-      const glyphRgb = activeKind === "sunny" ? warmRgb : baseRgb;
-      const gAlpha = Math.min(0.5, 0.14 * mult * pulse);
-
-      for (let gy = 0; gy < 5; gy++) {
-        for (let gx = 0; gx < 5; gx++) {
-          const on = glyph[gy][gx] === "1";
-          ctx.fillStyle = `rgba(${glyphRgb}, ${(on ? gAlpha : gAlpha * 0.18).toFixed(4)})`;
-          ctx.beginPath();
-          ctx.arc(startX + gx * gStep, startY + gy * gStep, on ? 1.7 : 0.9, 0, Math.PI * 2);
-          ctx.fill();
+    let tick = 0;
+    const paint = () => {
+      const paths = buildDotSkyPaths(activeKind, tick);
+      for (const [layer, el] of pathMap) {
+        const d = paths[layer] || "";
+        if (el.getAttribute("d") !== d) {
+          if (d) el.setAttribute("d", d);
+          else el.removeAttribute("d");
         }
       }
     };
 
-    rafId = window.requestAnimationFrame(draw);
+    paint();
+    // Clear sky is a static 5x5 sun with no rays or animation -> zero timer overhead
+    if (activeKind === "clear") return;
+
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      tick++;
+      paint();
+    }, FRAME_MS);
+
     return () => {
-      window.cancelAnimationFrame(rafId);
-      ro.disconnect();
+      window.clearInterval(timer);
     };
   }, [activeKind, theme, paused]);
 
   if (!activeKind || paused) return null;
-  return <canvas ref={canvasRef} className="weather-dot-canvas" aria-hidden="true" />;
+
+  return (
+    <div className="weather-dot-canvas" data-theme={theme} aria-hidden="true">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${COLS * PITCH} ${ROWS * PITCH}`}
+        shapeRendering="crispEdges"
+      >
+        {LAYERS.map((layer) => (
+          <path key={layer} data-layer={layer} className={`wx-l-${layer}`} />
+        ))}
+      </svg>
+    </div>
+  );
 }

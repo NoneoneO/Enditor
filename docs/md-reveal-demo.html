@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enditor — Markdown 显示特效演示</title>
+  <style>
+    /* Enditor Design Tokens (synced with src/styles/tokens.css) */
+    :root {
+      --bg-editor: #ffffff;
+      --bg-sidebar: #f4f5f6;
+      --bg-titlebar: #efefef;
+      --bg-surface-hover: #e7e9ec;
+      --bg-badge: #e4e6e9;
+      --border-subtle: #dfe1e5;
+      --border-strong: #141414;
+      --text-primary: #141414;
+      --text-secondary: #5c6066;
+      --text-muted: #8b9098;
+      --accent-active-bg: #141414;
+      --accent-active-fg: #ffffff;
+      --bg-tab-inactive: #e6e8ec;
+      --bg-tab-inactive-hover: #dcdfe5;
+      --fg-tab-inactive: #5c6066;
+      --bg-tab-active: #141414;
+      --fg-tab-active: #ffffff;
+      --bg-gutter: #f8f9fa;
+      --accent-signal: #ffe600;
+      --accent-signal-fg: #141414;
+      --status-ok: #1d8f4e;
+      --radius-sharp: 2px;
+      --font-ui: "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-editor: #141416;
+      --bg-sidebar: #1b1c20;
+      --bg-titlebar: #101114;
+      --bg-surface-hover: #26282e;
+      --bg-badge: #2a2d34;
+      --border-subtle: #2c2f36;
+      --border-strong: #eceef2;
+      --text-primary: #eceef2;
+      --text-secondary: #a2a7b2;
+      --text-muted: #6c727f;
+      --accent-active-bg: #ffe600;
+      --accent-active-fg: #141414;
+      --bg-tab-inactive: #141519;
+      --bg-tab-inactive-hover: #1e2026;
+      --fg-tab-inactive: #747b89;
+      --bg-tab-active: #2e323c;
+      --fg-tab-active: #f2f4f8;
+      --bg-gutter: #17181c;
+      --accent-signal: #ffe600;
+      --accent-signal-fg: #141414;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-titlebar);
+      color: var(--text-primary);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* Top Tab Bar */
+    .titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 36px;
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 10px;
+      user-select: none;
+    }
+
+    .tabs {
+      display: flex;
+      align-items: stretch;
+      height: 100%;
+      gap: 2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      padding: 0 12px 0 4px;
+    }
+
+    .brand-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--accent-signal);
+      display: inline-block;
+    }
+
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 14px;
+      background: var(--bg-tab-inactive);
+      color: var(--fg-tab-inactive);
+      border: none;
+      border-right: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+
+    .tab:hover {
+      background: var(--bg-tab-inactive-hover);
+      color: var(--text-primary);
+    }
+
+    .tab.active {
+      background: var(--bg-tab-active);
+      color: var(--fg-tab-active);
+      box-shadow: inset 0 -2px 0 var(--accent-signal);
+    }
+
+    .titlebar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Control Strip */
+    .controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 8px 14px;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 12px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sharp);
+      background: var(--bg-editor);
+      color: var(--text-primary);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+
+    .btn:hover {
+      background: var(--bg-surface-hover);
+    }
+
+    .btn-primary {
+      background: var(--accent-active-bg);
+      color: var(--accent-active-fg);
+      border-color: var(--accent-active-bg);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+      background: var(--accent-active-bg);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sharp);
+      overflow: hidden;
+    }
+
+    .seg-btn {
+      height: 26px;
+      padding: 0 10px;
+      border: none;
+      border-right: 1px solid var(--border-subtle);
+      background: var(--bg-editor);
+      color: var(--text-secondary);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+
+    .seg-btn:last-child {
+      border-right: none;
+    }
+
+    .seg-btn:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .seg-btn.active {
+      background: var(--accent-active-bg);
+      color: var(--accent-active-fg);
+      font-weight: 700;
+    }
+
+    .slider-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .slider-item input[type="range"] {
+      width: 96px;
+      accent-color: var(--accent-signal);
+      cursor: pointer;
+    }
+
+    .mono-val {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      min-width: 44px;
+    }
+
+    /* Editor Viewport */
+    .editor-wrap {
+      flex: 1;
+      display: flex;
+      overflow-y: auto;
+      background: var(--bg-editor);
+    }
+
+    .gutter {
+      width: 48px;
+      flex-shrink: 0;
+      background: var(--bg-gutter);
+      border-right: 1px solid var(--border-subtle);
+      padding: 18px 0;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      text-align: right;
+      user-select: none;
+    }
+
+    .gutter-num {
+      padding-right: 10px;
+      line-height: 1.7;
+    }
+
+    .md-content {
+      position: relative;
+      flex: 1;
+      padding: 18px 32px 48px 28px;
+      max-width: 920px;
+      line-height: 1.7;
+      font-size: 15px;
+    }
+
+    /* Markdown Line Styles (matching Enditor's editor.css) */
+    .md-line {
+      position: relative;
+      min-height: 1.7em;
+      white-space: pre-wrap;
+      word-break: break-word;
+      will-change: mask-image, opacity;
+    }
+
+    .md-line-inner {
+      display: inline;
+      position: relative;
+    }
+
+    .md-h1 {
+      font-size: 1.65em;
+      font-weight: 700;
+      line-height: 1.4;
+      padding-top: 6px;
+      padding-bottom: 6px;
+    }
+
+    .md-h1 .md-prefix {
+      margin-right: 6px;
+      font-weight: 800;
+      font-size: 0.9em;
+      letter-spacing: -0.02em;
+    }
+
+    .md-h2 {
+      font-size: 1.32em;
+      font-weight: 700;
+      line-height: 1.45;
+      padding-top: 10px;
+      padding-bottom: 4px;
+    }
+
+    .md-h2 .md-prefix {
+      margin-right: 6px;
+      font-size: 0.82em;
+      vertical-align: 1px;
+    }
+
+    .md-h3 {
+      font-size: 1.12em;
+      font-weight: 700;
+      line-height: 1.5;
+      padding-top: 8px;
+      padding-bottom: 2px;
+    }
+
+    .md-quote {
+      border-left: 3px solid var(--border-strong);
+      padding-left: 14px;
+      color: var(--text-secondary);
+      margin: 2px 0;
+    }
+
+    .md-bullet {
+      display: inline-block;
+      width: 16px;
+      font-weight: 700;
+      color: var(--accent-signal);
+    }
+
+    [data-theme="light"] .md-bullet {
+      color: var(--text-primary);
+    }
+
+    .md-inline-code {
+      font-family: var(--font-mono);
+      font-size: 0.88em;
+      background: var(--bg-badge);
+      padding: 1px 5px;
+      border-radius: var(--radius-sharp);
+    }
+
+    .md-code-block {
+      background: var(--bg-sidebar);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      padding: 2px 14px;
+      color: var(--text-primary);
+    }
+
+    .md-code-open {
+      border-top-left-radius: 5px;
+      border-top-right-radius: 5px;
+      padding-top: 8px;
+      margin-top: 4px;
+      color: var(--text-muted);
+      font-size: 11px;
+    }
+
+    .md-code-close {
+      border-bottom-left-radius: 5px;
+      border-bottom-right-radius: 5px;
+      padding-bottom: 8px;
+      margin-bottom: 4px;
+    }
+
+    .md-strong {
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    /* Scan-edge glint bar */
+    .scan-glint {
+      position: absolute;
+      width: 2px;
+      background: var(--accent-signal);
+      box-shadow: 0 0 8px 1px rgba(255, 230, 0, 0.75);
+      pointer-events: none;
+      opacity: 0;
+      z-index: 2;
+    }
+
+    [data-theme="light"] .scan-glint {
+      background: #141414;
+      box-shadow: 0 0 6px rgba(20, 20, 20, 0.35);
+    }
+
+    /* Per-char mode spans */
+    .rv-char {
+      display: inline;
+      opacity: 0;
+      transition: opacity 70ms linear;
+    }
+
+    .rv-char.shown {
+      opacity: 1;
+    }
+
+    /* Status Bar */
+    .statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 26px;
+      padding: 0 12px;
+      background: var(--bg-titlebar);
+      border-top: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .status-badge {
+      color: var(--accent-signal);
+      font-weight: 700;
+    }
+
+    [data-theme="light"] .status-badge {
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Tabs -->
+    <header class="titlebar">
+      <div class="tabs" id="tabBar">
+        <div class="brand"><span class="brand-dot"></span>ENDITOR // REVEAL DEMO</div>
+        <button class="tab active" data-doc="readme">README.md</button>
+        <button class="tab" data-doc="changelog">CHANGELOG.md</button>
+        <button class="tab" data-doc="spec">SPEC.md</button>
+      </div>
+      <div class="titlebar-actions">
+        <button class="btn" id="themeBtn" title="切换明暗主题">暗色 / 亮色</button>
+      </div>
+    </header>
+
+    <!-- Controls -->
+    <div class="controls">
+      <button class="btn btn-primary" id="replayBtn">▶ 重播特效 (Space)</button>
+
+      <div class="seg-group" id="modeGroup">
+        <button class="seg-btn active" data-mode="mask">柔边扫掠</button>
+        <button class="seg-btn" data-mode="glint">光锋扫掠</button>
+        <button class="seg-btn" data-mode="char">逐字浮现</button>
+      </div>
+
+      <label class="slider-item">
+        <span>总时长</span>
+        <input type="range" id="durationSlider" min="300" max="1000" step="50" value="850" />
+        <span class="mono-val" id="durationVal">850ms</span>
+      </label>
+
+      <label class="slider-item">
+        <span>行间延迟</span>
+        <input type="range" id="lagSlider" min="1" max="6" step="1" value="2" />
+        <span class="mono-val" id="lagVal">2 字</span>
+      </label>
+    </div>
+
+    <!-- Editor Area -->
+    <main class="editor-wrap" id="editorWrap">
+      <div class="gutter" id="gutter"></div>
+      <div class="md-content" id="mdContent"></div>
+    </main>
+
+    <!-- Status Bar -->
+    <footer class="statusbar">
+      <div class="status-group">
+        <span class="status-badge" id="statusState">READY</span>
+        <span id="statusTiming">耗时: 0ms / 850ms</span>
+        <span id="statusLines">0 行</span>
+      </div>
+      <div class="status-group">
+        <span>Space / R 重播 · 切换标签自动触发</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const DOCS = {
+      readme: [
+        { type: 'h1', text: 'Enditor — 轻量级 Markdown 与 YAML 编辑器' },
+        { type: 'empty', text: '' },
+        { type: 'quote', text: '极简、便携、零依赖。基于 Tauri + Rust + CodeMirror 6 构建，打开即写。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '核心特性' },
+        { type: 'bullet', text: '所见即所得实时预览：标题、列表、代码块与引用即时渲染，光标进入自动展开源码。' },
+        { type: 'bullet', text: '斜向波浪入场特效：从左往右逐行扫掠，下一行仅落后两个字符，整屏在一秒内完成。' },
+        { type: 'bullet', text: '智能中文标点配对：自动补全「」『』《》（），同时检测全角误输入与 YAML 缩进错误。' },
+        { type: 'bullet', text: '原生文件对比与外部变更横幅：无需离开窗口即可并排编辑 Diff 或一键重载磁盘修改。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: 'CodeMirror 6 接入示例' },
+        { type: 'code-open', text: 'typescript' },
+        { type: 'code', text: 'const charPx = parseFloat(getComputedStyle(scroller).fontSize) || 15;' },
+        { type: 'code', text: 'const lagPx = 2 * charPx; // 每行只晚两个字' },
+        { type: 'code', text: 'const maxDist = Math.max(...lines.map((l, i) => i * lagPx + l.width));' },
+        { type: 'code', text: 'const speed = maxDist / 850; // 严格在 850ms 内完成全屏展开' },
+        { type: 'code-close', text: '' },
+        { type: 'empty', text: '' },
+        { type: 'h3', text: '性能说明' },
+        { type: 'p', text: '柔边扫掠模式直接作用于 .cm-line 的 CSS mask-image，不拆解文本节点、不干扰输入法合成，动画结束立即清理内联样式。' }
+      ],
+      changelog: [
+        { type: 'h1', text: '更新日志 // v0.2.0' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '视觉与交互' },
+        { type: 'bullet', text: '新增 Markdown 打开与切页时的斜向扫掠显示特效（默认 850ms，行差 2 字）。' },
+        { type: 'bullet', text: '统一暗色与亮色主题下的信号黄 #FFE600 焦点指示线，提升标签切换辨识度。' },
+        { type: 'bullet', text: '优化长文档滚动时的视口裁剪：仅对当前可见行执行入场动画，避免离屏开销。' },
+        { type: 'bullet', text: '为桌面便签增加周期提醒与置顶透明度调节，支持快捷键一键唤起。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '编辑器内核' },
+        { type: 'bullet', text: '升级 js-yaml 校验器，错误提示直接定位到具体行号与缩进列。' },
+        { type: 'bullet', text: '重构中文括号自动配对逻辑，在代码块与行内代码内自动静默。' },
+        { type: 'bullet', text: '修复双栏并排对比模式下滚动同步偶发偏移 2px 的问题。' },
+        { type: 'bullet', text: '降低冷启动内存占用，单文件便携版体积保持在轻量区间。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '待办规划' },
+        { type: 'bullet', text: '在配置 JSON 中开放 revealEffect 开关、时长上限与柔边宽度参数。' },
+        { type: 'bullet', text: '支持自定义快捷键触发当前文档的“演示重播”模式。' },
+        { type: 'bullet', text: '补全表格 Live Preview 的键盘 Tab 单元格导航。' }
+      ],
+      spec: [
+        { type: 'h1', text: '斜向波浪展开算法规格' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '无换行符长段落（自动软折行测试）' },
+        { type: 'p', text: '这是一段中间完全没有换行符的连续长段落，用来专门验证软折行场景下的多行独立展开效果：即使整段文字在 Markdown 源码里只占一个逻辑行，渲染器也会按浏览器实际排版出的视觉行（Visual Line）自动拆分蒙版条带，确保第二行、第三行和第四行各自只比上一行晚两个字出现，而不是整段一起从左到右同步扫出来。你可以试着拖动浏览器窗口宽度，观察视觉行数变化后波浪斜率依然保持一致。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '短行与长行混排测试' },
+        { type: 'p', text: '短行。' },
+        { type: 'p', text: '稍微长一点的中文测试段落，用来观察前一行刚过两个字时下一行立刻跟进的节奏。' },
+        { type: 'p', text: 'OK' },
+        { type: 'p', text: '无论本行是短短两个词，还是长达上百个汉字、会自动折成三四行的完整技术说明文本，所有视觉行的水平推进速度 v 都保持完全一致，因此整屏都会形成一道极其稳定的斜向推进波前。' },
+        { type: 'empty', text: '' },
+        { type: 'h2', text: '时间上界保证' },
+        { type: 'quote', text: 'D_max = max_v (v * lagPx + visualLineWidth_v)，令速度 v_speed = D_max / T_total。' },
+        { type: 'p', text: '当 t = T_total 时，任意第 v 条视觉行的波前位置 x_v = D_max - v * lagPx >= visualLineWidth_v，因此无论软折行折出多少行，整场特效都精确在设定时间（≤ 1000ms）内收尾。' }
+      ]
+    };
+
+    const state = {
+      docKey: 'readme',
+      mode: 'mask',      // 'mask' | 'glint' | 'char'
+      duration: 850,     // ms (<= 1000)
+      lagChars: 2,       // 2 characters
+      rafId: null
+    };
+
+    const gutterEl = document.getElementById('gutter');
+    const contentEl = document.getElementById('mdContent');
+    const statusState = document.getElementById('statusState');
+    const statusTiming = document.getElementById('statusTiming');
+    const statusLines = document.getElementById('statusLines');
+
+    function renderDoc(docKey) {
+      const lines = DOCS[docKey];
+      gutterEl.innerHTML = '';
+      contentEl.innerHTML = '';
+
+      lines.forEach((line, idx) => {
+        const lineEl = document.createElement('div');
+        lineEl.className = 'md-line';
+        lineEl.dataset.lineIdx = idx;
+
+        const inner = document.createElement('span');
+        inner.className = 'md-line-inner';
+
+        if (line.type === 'h1') {
+          lineEl.classList.add('md-h1');
+          inner.innerHTML = `<span class="md-prefix">▼//</span>${escapeHtml(line.text)}`;
+        } else if (line.type === 'h2') {
+          lineEl.classList.add('md-h2');
+          inner.innerHTML = `<span class="md-prefix">■</span>${escapeHtml(line.text)}`;
+        } else if (line.type === 'h3') {
+          lineEl.classList.add('md-h3');
+          inner.textContent = line.text;
+        } else if (line.type === 'quote') {
+          lineEl.classList.add('md-quote');
+          inner.textContent = line.text;
+        } else if (line.type === 'bullet') {
+          inner.innerHTML = `<span class="md-bullet">•</span>${formatInline(line.text)}`;
+        } else if (line.type === 'code-open') {
+          lineEl.classList.add('md-code-block', 'md-code-open');
+          inner.textContent = `// ${line.text}`;
+        } else if (line.type === 'code') {
+          lineEl.classList.add('md-code-block');
+          inner.textContent = line.text;
+        } else if (line.type === 'code-close') {
+          lineEl.classList.add('md-code-block', 'md-code-close');
+          inner.textContent = '';
+          lineEl.dataset.empty = '1';
+        } else if (line.type === 'empty') {
+          lineEl.dataset.empty = '1';
+          inner.innerHTML = '&nbsp;';
+        } else {
+          inner.innerHTML = formatInline(line.text);
+        }
+
+        lineEl.appendChild(inner);
+        contentEl.appendChild(lineEl);
+
+        const gNum = document.createElement('div');
+        gNum.className = 'gutter-num';
+        gNum.textContent = idx + 1;
+        gutterEl.appendChild(gNum);
+      });
+
+      // Sync gutter heights to wrapped lines
+      syncGutterHeights();
+      statusLines.textContent = `${lines.length} 行`;
+    }
+
+    function syncGutterHeights() {
+      const lineEls = contentEl.querySelectorAll('.md-line');
+      const numEls = gutterEl.querySelectorAll('.gutter-num');
+      lineEls.forEach((el, i) => {
+        if (numEls[i]) {
+          numEls[i].style.height = `${el.getBoundingClientRect().height}px`;
+        }
+      });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function formatInline(str) {
+      return escapeHtml(str).replace(/`([^`]+)`/g, '<code class="md-inline-code">$1</code>');
+    }
+
+    function cancelAnimation() {
+      if (state.rafId) {
+        cancelAnimationFrame(state.rafId);
+        state.rafId = null;
+      }
+      contentEl.querySelectorAll('.scan-glint').forEach(el => el.remove());
+    }
+
+    function playReveal() {
+      cancelAnimation();
+      renderDoc(state.docKey);
+
+      const lineEls = Array.from(contentEl.querySelectorAll('.md-line'));
+      const activeLines = lineEls.filter(el => el.dataset.empty !== '1');
+      const totalMs = state.duration;
+      const lagChars = state.lagChars;
+
+      if (state.mode === 'char') {
+        playCharCascade(activeLines, totalMs, lagChars);
+      } else {
+        playMaskSweep(activeLines, totalMs, lagChars, state.mode === 'glint');
+      }
+    }
+
+    // Split a logical .md-line into actual browser-wrapped visual lines via Range.getClientRects()
+    function measureVisualLines(lineEl) {
+      const inner = lineEl.querySelector('.md-line-inner');
+      const lineRect = lineEl.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(inner);
+      const rawRects = Array.from(range.getClientRects()).filter(r => r.width > 0.5 && r.height > 0.5);
+
+      const totalH = Math.max(1, Math.ceil(lineRect.height));
+      if (rawRects.length === 0) {
+        return [{
+          top: 0,
+          bottom: totalH,
+          bandTop: 0,
+          bandHeight: totalH,
+          left: 0,
+          width: Math.max(40, lineRect.width)
+        }];
+      }
+
+      rawRects.sort((a, b) => a.top - b.top || a.left - b.left);
+
+      const clusters = [];
+      for (const r of rawRects) {
+        const cy = (r.top + r.bottom) / 2;
+        const match = clusters.find(c => Math.abs(cy - c.cy) <= Math.max(c.h, r.height) * 0.55);
+        if (match) {
+          match.top = Math.min(match.top, r.top);
+          match.bottom = Math.max(match.bottom, r.bottom);
+          match.left = Math.min(match.left, r.left);
+          match.right = Math.max(match.right, r.right);
+          match.h = match.bottom - match.top;
+          match.cy = (match.top + match.bottom) / 2;
+        } else {
+          clusters.push({
+            top: r.top,
+            bottom: r.bottom,
+            left: r.left,
+            right: r.right,
+            h: r.height,
+            cy
+          });
+        }
+      }
+
+      clusters.sort((a, b) => a.top - b.top);
+
+      return clusters.map((c, idx) => {
+        const relTop = Math.max(0, c.top - lineRect.top);
+        const relBottom = Math.min(totalH, c.bottom - lineRect.top);
+        const bandTop = idx === 0
+          ? 0
+          : Math.round(((clusters[idx - 1].bottom - lineRect.top) + relTop) / 2);
+        const bandBottom = idx === clusters.length - 1
+          ? totalH
+          : Math.round((relBottom + (clusters[idx + 1].top - lineRect.top)) / 2);
+        const left = Math.max(0, c.left - lineRect.left);
+        const endX = Math.min(lineRect.width, Math.max(c.right - lineRect.left + 8, left + 32));
+
+        return {
+          top: relTop,
+          bottom: relBottom,
+          bandTop,
+          bandHeight: Math.max(1, bandBottom - bandTop),
+          left,
+          width: Math.max(24, endX - left)
+        };
+      });
+    }
+
+    function clearLineMask(el) {
+      el.style.opacity = '';
+      el.style.webkitMaskImage = '';
+      el.style.maskImage = '';
+      el.style.webkitMaskPosition = '';
+      el.style.maskPosition = '';
+      el.style.webkitMaskSize = '';
+      el.style.maskSize = '';
+      el.style.webkitMaskRepeat = '';
+      el.style.maskRepeat = '';
+    }
+
+    // Mode 1 & 2: Smooth Multi-Band Mask Sweep (soft-wrap aware, + optional Enditor signal-yellow glint)
+    function playMaskSweep(activeLines, totalMs, lagChars, withGlint) {
+      const baseFontPx = parseFloat(getComputedStyle(contentEl).fontSize) || 15;
+      const lagPx = lagChars * baseFontPx; // 2 Chinese characters width
+      const featherPx = withGlint ? 14 : 36;
+      const contentRect = contentEl.getBoundingClientRect();
+
+      let visualRowCounter = 0;
+      const items = activeLines.map((el) => {
+        const lineRect = el.getBoundingClientRect();
+        const lineOffsetTop = lineRect.top - contentRect.top;
+        const lineOffsetLeft = lineRect.left - contentRect.left;
+
+        const bands = measureVisualLines(el).map((vl) => {
+          const visualRowIdx = visualRowCounter++;
+          let glint = null;
+          if (withGlint) {
+            glint = document.createElement('span');
+            glint.className = 'scan-glint';
+            glint.style.top = `${lineOffsetTop + vl.top + 2}px`;
+            glint.style.height = `${Math.max(10, vl.bottom - vl.top - 4)}px`;
+            contentEl.appendChild(glint);
+          }
+          return {
+            ...vl,
+            visualRowIdx,
+            lineOffsetLeft,
+            glint
+          };
+        });
+
+        // Start completely hidden
+        el.style.opacity = '0';
+        el.style.webkitMaskRepeat = 'no-repeat';
+        el.style.maskRepeat = 'no-repeat';
+        return { el, bands, done: false };
+      });
+
+      statusLines.textContent = `${DOCS[state.docKey].length} 逻辑行 / ${visualRowCounter} 视觉行`;
+
+      // Compute exact max virtual distance across ALL visual lines so everything finishes at t = totalMs
+      let maxDist = 1;
+      for (const item of items) {
+        for (const band of item.bands) {
+          const dist = band.visualRowIdx * lagPx + band.width + featherPx;
+          if (dist > maxDist) maxDist = dist;
+        }
+      }
+
+      const speed = maxDist / totalMs; // px per ms
+      const startTime = performance.now();
+      statusState.textContent = 'ANIMATING';
+
+      function frame(now) {
+        const elapsed = now - startTime;
+        const t = Math.min(elapsed, totalMs);
+        const waveFront = t * speed;
+
+        for (const item of items) {
+          if (item.done) continue;
+
+          let anyVisible = false;
+          let allDone = true;
+          const maskImages = [];
+          const maskPositions = [];
+          const maskSizes = [];
+
+          for (const band of item.bands) {
+            const x = waveFront - band.visualRowIdx * lagPx;
+            if (x <= 0) {
+              allDone = false;
+              maskImages.push('linear-gradient(#000, #000)');
+              maskPositions.push(`0px ${band.bandTop}px`);
+              maskSizes.push('0px 0px');
+              if (band.glint) band.glint.style.opacity = '0';
+            } else if (x >= band.width + featherPx) {
+              anyVisible = true;
+              maskImages.push('linear-gradient(#000, #000)');
+              maskPositions.push(`0px ${band.bandTop}px`);
+              maskSizes.push(`100% ${band.bandHeight}px`);
+              if (band.glint) band.glint.style.opacity = '0';
+            } else {
+              anyVisible = true;
+              allDone = false;
+              const revealEdge = band.left + x;
+              const solidEnd = Math.max(0, revealEdge - featherPx);
+              maskImages.push(`linear-gradient(90deg, #000 0px, #000 ${solidEnd}px, transparent ${revealEdge}px, transparent 100%)`);
+              maskPositions.push(`0px ${band.bandTop}px`);
+              maskSizes.push(`100% ${band.bandHeight}px`);
+
+              if (band.glint) {
+                const gx = band.lineOffsetLeft + band.left + Math.min(x, band.width);
+                band.glint.style.left = `${gx}px`;
+                band.glint.style.opacity = x < band.width ? '0.95' : '0';
+              }
+            }
+          }
+
+          if (!anyVisible) {
+            item.el.style.opacity = '0';
+          } else if (allDone) {
+            clearLineMask(item.el);
+            for (const band of item.bands) {
+              if (band.glint) band.glint.remove();
+            }
+            item.done = true;
+          } else {
+            const imgStr = maskImages.join(', ');
+            const posStr = maskPositions.join(', ');
+            const sizeStr = maskSizes.join(', ');
+            item.el.style.opacity = '1';
+            item.el.style.webkitMaskImage = imgStr;
+            item.el.style.maskImage = imgStr;
+            item.el.style.webkitMaskPosition = posStr;
+            item.el.style.maskPosition = posStr;
+            item.el.style.webkitMaskSize = sizeStr;
+            item.el.style.maskSize = sizeStr;
+          }
+        }
+
+        statusTiming.textContent = `耗时: ${Math.round(t)}ms / ${totalMs}ms`;
+
+        if (elapsed < totalMs) {
+          state.rafId = requestAnimationFrame(frame);
+        } else {
+          for (const item of items) {
+            clearLineMask(item.el);
+            for (const band of item.bands) {
+              if (band.glint) band.glint.remove();
+            }
+          }
+          statusState.textContent = 'DONE';
+          statusTiming.textContent = `耗时: ${Math.round(performance.now() - startTime)}ms / ${totalMs}ms`;
+          state.rafId = null;
+        }
+      }
+
+      state.rafId = requestAnimationFrame(frame);
+    }
+
+    // Mode 3: Per-Character Diagonal Cascade (soft-wrap aware, exact 2-char stagger per visual line)
+    function playCharCascade(activeLines, totalMs, lagChars) {
+      const charNodes = [];
+      let maxCoord = 1;
+      let visualRowIdx = -1;
+
+      activeLines.forEach((el) => {
+        const inner = el.querySelector('.md-line-inner');
+        const spans = wrapTextNodesToChars(inner);
+        let prevRowCy = null;
+        let prevRowH = 0;
+        let colIdx = 0;
+
+        for (const span of spans) {
+          const r = span.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) {
+            charNodes.push({ span, coord: Math.max(0, visualRowIdx) * lagChars + colIdx, shown: false });
+            continue;
+          }
+          const cy = (r.top + r.bottom) / 2;
+          if (prevRowCy === null || Math.abs(cy - prevRowCy) > Math.max(prevRowH, r.height) * 0.55) {
+            visualRowIdx++;
+            colIdx = 0;
+            prevRowCy = cy;
+            prevRowH = r.height;
+          }
+          const coord = visualRowIdx * lagChars + colIdx;
+          if (coord > maxCoord) maxCoord = coord;
+          charNodes.push({ span, coord, shown: false });
+          colIdx++;
+        }
+      });
+
+      const totalVisualRows = Math.max(0, visualRowIdx + 1);
+      statusLines.textContent = `${DOCS[state.docKey].length} 逻辑行 / ${totalVisualRows} 视觉行`;
+
+      // Reserve 70ms for the last character's fade-in transition so everything is 100% visible within totalMs
+      const revealWindow = Math.max(120, totalMs - 70);
+      const startTime = performance.now();
+      statusState.textContent = 'ANIMATING';
+
+      function frame(now) {
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / revealWindow);
+        const threshold = progress * maxCoord;
+
+        for (const node of charNodes) {
+          if (!node.shown && node.coord <= threshold) {
+            node.span.classList.add('shown');
+            node.shown = true;
+          }
+        }
+
+        statusTiming.textContent = `耗时: ${Math.min(Math.round(elapsed), totalMs)}ms / ${totalMs}ms`;
+
+        if (elapsed < totalMs) {
+          state.rafId = requestAnimationFrame(frame);
+        } else {
+          for (const node of charNodes) {
+            if (!node.shown) node.span.classList.add('shown');
+          }
+          statusState.textContent = 'DONE';
+          statusTiming.textContent = `耗时: ${Math.round(performance.now() - startTime)}ms / ${totalMs}ms`;
+          state.rafId = null;
+        }
+      }
+
+      state.rafId = requestAnimationFrame(frame);
+    }
+
+    function wrapTextNodesToChars(root) {
+      const result = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const textNodes = [];
+      let n;
+      while ((n = walker.nextNode())) {
+        if (n.nodeValue.length > 0) textNodes.push(n);
+      }
+
+      for (const textNode of textNodes) {
+        const frag = document.createDocumentFragment();
+        for (const ch of Array.from(textNode.nodeValue)) {
+          const span = document.createElement('span');
+          span.className = 'rv-char';
+          span.textContent = ch;
+          frag.appendChild(span);
+          result.push(span);
+        }
+        textNode.parentNode.replaceChild(frag, textNode);
+      }
+      return result;
+    }
+
+    // Event Bindings
+    document.getElementById('replayBtn').addEventListener('click', playReveal);
+
+    document.getElementById('tabBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+      state.docKey = btn.dataset.doc;
+      playReveal();
+    });
+
+    document.getElementById('modeGroup').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      document.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.mode = btn.dataset.mode;
+      playReveal();
+    });
+
+    const durationSlider = document.getElementById('durationSlider');
+    const durationVal = document.getElementById('durationVal');
+    durationSlider.addEventListener('input', () => {
+      state.duration = Number(durationSlider.value);
+      durationVal.textContent = `${state.duration}ms`;
+    });
+    durationSlider.addEventListener('change', playReveal);
+
+    const lagSlider = document.getElementById('lagSlider');
+    const lagVal = document.getElementById('lagVal');
+    lagSlider.addEventListener('input', () => {
+      state.lagChars = Number(lagSlider.value);
+      lagVal.textContent = `${state.lagChars} 字`;
+    });
+    lagSlider.addEventListener('change', playReveal);
+
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      const html = document.documentElement;
+      html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.key === 'r' || e.key === 'R') {
+        if (document.activeElement.tagName !== 'INPUT') {
+          e.preventDefault();
+          playReveal();
+        }
+      }
+    });
+
+    window.addEventListener('resize', syncGutterHeights);
+
+    // Initial play
+    playReveal();
+  </script>
+</body>
+</html>

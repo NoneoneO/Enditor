@@ -109,7 +109,20 @@ export interface NoteDocument {
   updatedAt: number;
 }
 
-export type WeatherBgMode = "off" | "auto" | "sunny" | "cloudy" | "rain" | "snow";
+export type DotSkyWeatherKind =
+  | "clear"
+  | "partly"
+  | "cloud"
+  | "drizzle"
+  | "rain"
+  | "storm"
+  | "snow"
+  | "sleet"
+  | "mist"
+  | "windy"
+  | "heat";
+
+export type WeatherBgMode = "off" | "auto" | DotSkyWeatherKind | "sunny" | "cloudy";
 
 export interface AppSettings {
   theme: "light" | "dark";
@@ -118,6 +131,7 @@ export interface AppSettings {
   tabSize: number;
   wordWrap: boolean;
   largeFileThresholdMB: number;
+  minimizeToTray: boolean;
   recentFilesEnabled: boolean;
   recentFilesLimit: number;
   showToolbar: boolean;

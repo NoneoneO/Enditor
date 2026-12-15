@@ -7,7 +7,7 @@ const DEFAULT_SETTINGS: &str = r#"{
   "tabSize": 2,
   "wordWrap": true,
   "largeFileThresholdMB": 10,
-  "minimizeToTray": false,
+  "minimizeToTray": true,
   "recentFilesEnabled": true,
   "recentFilesLimit": 30,
   "showToolbar": true,

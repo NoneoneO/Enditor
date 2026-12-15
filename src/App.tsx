@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { attachGlobalKeybindings, loadKeybindings } from "@/commands/keybindings";
+import type { AppSettings, DotSkyWeatherKind } from "@/types";
 import { registerCommand } from "@/commands/registry";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ExplorerPanel } from "@/components/ExplorerPanel";
@@ -72,7 +73,7 @@ export function App() {
   const [isPortable, setIsPortable] = useState(false);
   const [afterFirstPaint, setAfterFirstPaint] = useState(false);
   const [resolvedWeather, setResolvedWeather] = useState<{
-    kind: "sunny" | "cloudy" | "rain" | "snow";
+    kind: DotSkyWeatherKind;
     tempC?: number;
     cityLabel?: string;
   } | null>(null);
@@ -253,6 +254,15 @@ export function App() {
       label: "重启 YAML 语言服务器",
       run: () => tauriApi.lspRestart("yaml"),
     });
+    registerCommand({
+      id: "settings.toggleMinimizeToTray",
+      category: "设置",
+      label: "切换：关闭窗口时最小化到系统托盘",
+      run: async () => {
+        const cur = useSettingsStore.getState().settings.minimizeToTray;
+        await useSettingsStore.getState().updateSettings({ minimizeToTray: !cur });
+      },
+    });
   }, []);
 
   // Boot sequence + Tauri event listeners
@@ -349,6 +359,12 @@ export function App() {
               await openFilePath(p);
             }
             await refreshRecentFiles();
+          })
+        );
+
+        unlisteners.push(
+          await listen<AppSettings>("settings://updated", (event) => {
+            useSettingsStore.setState({ settings: event.payload, loaded: true });
           })
         );
 

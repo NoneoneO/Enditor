@@ -5,6 +5,7 @@ use notify::RecommendedWatcher;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -16,6 +17,7 @@ pub struct AppSettings {
     pub tab_size: u32,
     pub word_wrap: bool,
     pub large_file_threshold_mb: u64,
+    pub minimize_to_tray: bool,
     pub recent_files_enabled: bool,
     pub recent_files_limit: usize,
     pub show_toolbar: bool,
@@ -34,6 +36,7 @@ impl Default for AppSettings {
             tab_size: 2,
             word_wrap: true,
             large_file_threshold_mb: 10,
+            minimize_to_tray: true,
             recent_files_enabled: true,
             recent_files_limit: 30,
             show_toolbar: true,
@@ -82,6 +85,8 @@ pub struct AppState {
     pub file_watcher: Mutex<Option<OpenFileWatcher>>,
     pub pending_open_files: Mutex<Vec<String>>,
     pub startup_timings: Mutex<StartupTimings>,
+    pub is_quitting: AtomicBool,
+    pub tray_minimize_item: Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
 }
 
 impl AppState {
@@ -101,6 +106,8 @@ impl AppState {
             file_watcher: Mutex::new(None),
             pending_open_files: Mutex::new(Vec::new()),
             startup_timings: Mutex::new(startup_timings),
+            is_quitting: AtomicBool::new(false),
+            tray_minimize_item: Mutex::new(None),
         }
     }
 }

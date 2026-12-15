@@ -5,3 +5,5 @@ data/
 *.log
 .DS_Store
 Thumbs.db
+promo-video/node_modules/
+promo-video/out/

@@ -8,13 +8,25 @@ mod lsp;
 mod notes;
 mod paths;
 mod state;
+mod win_integration;
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 const WINDOW_STATE_KEY: &str = "window_state";
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct SavedWindowState {
@@ -212,6 +224,125 @@ fn main() {
             // Start background reminder scheduler
             notes::scheduler::spawn_reminder_scheduler(handle.clone());
 
+            // Build system tray icon for close-to-tray warm standby & Windows integration toggles
+            let initial_minimize = app
+                .state::<state::AppState>()
+                .settings
+                .read()
+                .unwrap()
+                .minimize_to_tray;
+            let initial_ctx_menu = win_integration::is_context_menu_registered();
+            let initial_default_app = win_integration::is_default_app_registered();
+
+            let show_item = MenuItem::with_id(app, "tray_show", "显示 Enditor", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let minimize_item = CheckMenuItem::with_id(
+                app,
+                "tray_minimize_to_tray",
+                "常驻后台（关闭时最小化到托盘）",
+                true,
+                initial_minimize,
+                None::<&str>,
+            )?;
+            let ctx_menu_item = CheckMenuItem::with_id(
+                app,
+                "tray_context_menu",
+                "注册系统右键菜单",
+                true,
+                initial_ctx_menu,
+                None::<&str>,
+            )?;
+            let default_app_item = CheckMenuItem::with_id(
+                app,
+                "tray_default_app",
+                "注册为默认程序",
+                true,
+                initial_default_app,
+                None::<&str>,
+            )?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "tray_quit", "退出 Enditor", true, None::<&str>)?;
+
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &sep1,
+                    &minimize_item,
+                    &ctx_menu_item,
+                    &default_app_item,
+                    &sep2,
+                    &quit_item,
+                ],
+            )?;
+
+            *app.state::<state::AppState>()
+                .tray_minimize_item
+                .lock()
+                .unwrap() = Some(minimize_item.clone());
+
+            let minimize_item_evt = minimize_item.clone();
+            let ctx_menu_item_evt = ctx_menu_item.clone();
+            let default_app_item_evt = default_app_item.clone();
+
+            let mut tray_builder = TrayIconBuilder::with_id("enditor-tray")
+                .tooltip("ENDITOR")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "tray_show" => show_main_window(app),
+                    "tray_minimize_to_tray" => {
+                        let state = app.state::<state::AppState>();
+                        let updated = {
+                            let mut guard = state.settings.write().unwrap();
+                            guard.minimize_to_tray = !guard.minimize_to_tray;
+                            let _ = guard.save(&state.paths.settings_path);
+                            guard.clone()
+                        };
+                        let _ = minimize_item_evt.set_checked(updated.minimize_to_tray);
+                        let _ = app.emit("settings://updated", updated);
+                    }
+                    "tray_context_menu" => {
+                        let next = !win_integration::is_context_menu_registered();
+                        let _ = win_integration::set_context_menu_registered(next);
+                        let _ = ctx_menu_item_evt
+                            .set_checked(win_integration::is_context_menu_registered());
+                    }
+                    "tray_default_app" => {
+                        let next = !win_integration::is_default_app_registered();
+                        let _ = win_integration::set_default_app_registered(next);
+                        let _ = default_app_item_evt
+                            .set_checked(win_integration::is_default_app_registered());
+                    }
+                    "tray_quit" => {
+                        app.state::<state::AppState>()
+                            .is_quitting
+                            .store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } | TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        }
+                    ) {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
             Ok(())
         })
         .on_window_event(move |window, event| {
@@ -236,6 +367,16 @@ fn main() {
                     }
                     guard.0 = Some(next);
                     guard.1 = Instant::now();
+                }
+            }
+
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app_state = window.app_handle().state::<state::AppState>();
+                let is_quitting = app_state.is_quitting.load(Ordering::SeqCst);
+                let minimize_to_tray = app_state.settings.read().unwrap().minimize_to_tray;
+                if !is_quitting && minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
             }
         })
