@@ -24,7 +24,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 校验标签与版本号一致
         shell: pwsh
@@ -40,7 +40,7 @@ jobs:
           Write-Host "版本校验通过: $tag"
 
       - name: 安装 Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
