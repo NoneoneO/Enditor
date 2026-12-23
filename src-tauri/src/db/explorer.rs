@@ -1,6 +1,7 @@
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use uuid::Uuid;
 
@@ -182,4 +183,57 @@ pub fn clear_recent_files(conn: &Connection) -> Result<(), String> {
     conn.execute("DELETE FROM recent_files", [])
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn normalize_alias_key(path: &str) -> String {
+    let mut s = path
+        .trim()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\");
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s.to_lowercase()
+}
+
+pub fn list_file_aliases(conn: &Connection) -> Result<HashMap<String, String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT path_key, alias FROM file_aliases")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut map = HashMap::new();
+    for r in rows {
+        let (k, v) = r.map_err(|e| e.to_string())?;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+pub fn set_file_alias(
+    conn: &Connection,
+    path: &str,
+    alias: &str,
+) -> Result<HashMap<String, String>, String> {
+    let key = normalize_alias_key(path);
+    if key.is_empty() {
+        return list_file_aliases(conn);
+    }
+    let trimmed = alias.trim();
+    if trimmed.is_empty() {
+        conn.execute("DELETE FROM file_aliases WHERE path_key = ?1", params![key])
+            .map_err(|e| e.to_string())?;
+    } else {
+        conn.execute(
+            "INSERT INTO file_aliases (path_key, alias, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(path_key) DO UPDATE SET
+                alias = excluded.alias,
+                updated_at = excluded.updated_at",
+            params![key, trimmed, Utc::now().timestamp()],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    list_file_aliases(conn)
 }

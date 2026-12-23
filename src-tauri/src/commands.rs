@@ -1,8 +1,8 @@
 use crate::db::explorer::{
-    clear_recent_files as db_clear_recent, list_pinned_items as db_list_pins,
-    list_recent_files as db_list_recent, record_recent_file,
+    clear_recent_files as db_clear_recent, list_file_aliases as db_list_aliases,
+    list_pinned_items as db_list_pins, list_recent_files as db_list_recent, record_recent_file,
     remove_recent_file as db_remove_recent, reorder_pinned_items as db_reorder_pins,
-    toggle_pin_item as db_toggle_pin, PinnedItem, RecentFile,
+    set_file_alias as db_set_alias, toggle_pin_item as db_toggle_pin, PinnedItem, RecentFile,
 };
 use crate::db::notes::{list_notes as db_list_notes, NoteMeta};
 use crate::db::session::{
@@ -430,6 +430,22 @@ pub fn clear_recent_files(state: State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn list_file_aliases(state: State<AppState>) -> Result<HashMap<String, String>, String> {
+    let conn = state.db.lock().unwrap();
+    db_list_aliases(&conn)
+}
+
+#[tauri::command]
+pub fn set_file_alias(
+    state: State<AppState>,
+    path: String,
+    alias: String,
+) -> Result<HashMap<String, String>, String> {
+    let conn = state.db.lock().unwrap();
+    db_set_alias(&conn, &path, &alias)
+}
+
+#[tauri::command]
 pub fn list_notes(state: State<AppState>) -> Result<Vec<NoteMeta>, String> {
     let conn = state.db.lock().unwrap();
     db_list_notes(&conn)
@@ -560,4 +576,14 @@ pub async fn lsp_restart(
     language: String,
 ) -> Result<(), String> {
     state.lsp.restart(&app, &language).await
+}
+
+#[tauri::command]
+pub fn list_sibling_images(path: String) -> Result<Vec<crate::media::SiblingImageItem>, String> {
+    crate::media::list_sibling_images(&path)
+}
+
+#[tauri::command]
+pub fn get_pdf_outline(path: String) -> Result<crate::media::PdfOutlineInfo, String> {
+    crate::media::extract_pdf_outline(&path)
 }

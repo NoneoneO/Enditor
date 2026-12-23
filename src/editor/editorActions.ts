@@ -1,6 +1,6 @@
 import { redo, undo } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 
 let activeView: EditorView | null = null;
 
@@ -79,6 +79,17 @@ export const editorActions = {
       redo(activeView);
       activeView.focus();
     }
+  },
+  jumpToLine: (lineNumber: number) => {
+    const view = activeView;
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 28 }),
+    });
+    view.focus();
   },
   openSearch: () => {
     if (activeView) {

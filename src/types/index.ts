@@ -153,6 +153,24 @@ export interface LspStatusItem {
   error: string | null;
 }
 
+export interface SiblingImageItem {
+  path: string;
+  name: string;
+  size: number;
+  modifiedMs: number;
+}
+
+export interface PdfOutlineItem {
+  title: string;
+  page: number;
+  level: number;
+}
+
+export interface PdfOutlineInfo {
+  pageCount: number;
+  items: PdfOutlineItem[];
+}
+
 export interface LspDiagnostic {
   range: {
     start: { line: number; character: number };

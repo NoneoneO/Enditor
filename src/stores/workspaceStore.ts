@@ -52,6 +52,7 @@ interface WorkspaceState {
   setActiveTab: (id: string) => void;
   createUntitledTab: () => void;
   openFilePath: (path: string, forceEncoding?: string) => Promise<void>;
+  replaceActiveImagePath: (path: string) => void;
   openNoteTab: (noteId: string, title: string, content: string) => void;
   openDiffTab: (title: string, payload: DiffTabPayload) => void;
   toggleDiffUnified: (tabId: string) => void;
@@ -213,7 +214,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     const task = (async () => {
-      const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(path);
+      const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path);
       const isPdf = /\.pdf$/i.test(path);
       if (isImage || isPdf) {
         const kind = isPdf ? "pdf" : "image";
@@ -326,6 +327,30 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       await task;
     } finally {
       inflightOpens.delete(inflightKey);
+    }
+  },
+
+  replaceActiveImagePath: (path: string) => {
+    const { tabs, activeTabId } = get();
+    const active = tabs.find((t) => t.id === activeTabId);
+    if (!active || active.kind !== "image") {
+      void get().openFilePath(path);
+      return;
+    }
+    const targetKey = normalizePathKey(path);
+    if (normalizePathKey(active.filePath) === targetKey) return;
+
+    const title = path.split(/[\\/]/).pop() || path;
+    const updated: EditorTab = {
+      ...active,
+      filePath: path,
+      title,
+    };
+    set({
+      tabs: tabs.map((t) => (t.id === active.id ? updated : t)),
+    });
+    if (isTauriRuntime()) {
+      tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
     }
   },
 

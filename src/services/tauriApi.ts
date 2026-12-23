@@ -8,9 +8,11 @@ import type {
   NoteDocument,
   NoteMeta,
   OpenedFilePayload,
+  PdfOutlineInfo,
   PinnedItem,
   RecentFile,
   RestoredSession,
+  SiblingImageItem,
   TabMeta,
 } from "@/types";
 
@@ -104,6 +106,10 @@ export const tauriApi = {
   removeRecentFile: (path: string) => safeInvoke<void>("remove_recent_file", { path }),
   clearRecentFiles: () => safeInvoke<void>("clear_recent_files"),
 
+  listFileAliases: () => safeInvoke<Record<string, string>>("list_file_aliases"),
+  setFileAlias: (path: string, alias: string) =>
+    safeInvoke<Record<string, string>>("set_file_alias", { path, alias }),
+
   listNotes: () => safeInvoke<NoteMeta[]>("list_notes"),
   readNote: (id: string) => safeInvoke<NoteDocument>("read_note", { id }),
   upsertNote: (payload: {
@@ -137,6 +143,20 @@ export const tauriApi = {
     safeInvoke<T>("lsp_request", { language, method, params }),
   lspStatus: () => safeInvoke<LspStatusItem[]>("lsp_status"),
   lspRestart: (language: string) => safeInvoke<void>("lsp_restart", { language }),
+
+  listSiblingImages: (path: string) =>
+    safeInvoke<SiblingImageItem[]>("list_sibling_images", { path }),
+  getPdfOutline: (path: string) =>
+    safeInvoke<PdfOutlineInfo>("get_pdf_outline", { path }),
+
+  getMediaFileUrl: (path: string, version?: number) =>
+    `http://enditor-media.localhost/file?path=${encodeURIComponent(path)}${
+      version ? `&v=${version}` : ""
+    }`,
+  getMediaThumbUrl: (path: string, size = 280, version?: number) =>
+    `http://enditor-media.localhost/thumb?path=${encodeURIComponent(path)}&size=${size}${
+      version ? `&v=${version}` : ""
+    }`,
 
   pickOpenFiles: async (defaultPath?: string): Promise<string[]> => {
     if (!isTauriRuntime()) return [];

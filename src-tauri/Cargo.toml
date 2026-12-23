@@ -1,6 +1,6 @@
 [package]
 name = "enditor"
-version = "0.3.0"
+version = "0.3.5"
 description = "Fast Windows text & Markdown editor with industrial minimalist UI"
 authors = ["Enditor Contributors"]
 license = "MIT"

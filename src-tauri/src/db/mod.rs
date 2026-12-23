@@ -62,6 +62,12 @@ pub fn init_db(db_path: &Path) -> Result<Connection> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS file_aliases (
+            path_key TEXT PRIMARY KEY,
+            alias TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
         "#,
     )?;
     Ok(conn)

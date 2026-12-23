@@ -5,6 +5,7 @@ mod db;
 mod diff;
 mod fs;
 mod lsp;
+mod media;
 mod notes;
 mod paths;
 mod state;
@@ -184,6 +185,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .register_asynchronous_uri_scheme_protocol("enditor-media", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                let resp = media::handle_protocol(&request);
+                responder.respond(resp);
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let files: Vec<String> = args
                 .into_iter()
@@ -413,6 +420,8 @@ fn main() {
             commands::list_recent_files,
             commands::remove_recent_file,
             commands::clear_recent_files,
+            commands::list_file_aliases,
+            commands::set_file_alias,
             commands::list_notes,
             commands::read_note,
             commands::upsert_note,
@@ -425,6 +434,8 @@ fn main() {
             commands::lsp_request,
             commands::lsp_status,
             commands::lsp_restart,
+            commands::list_sibling_images,
+            commands::get_pdf_outline,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Enditor");
