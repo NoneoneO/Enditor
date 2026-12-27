@@ -37,6 +37,33 @@ function makeId(prefix: string) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function getDefaultSaveTarget(tab: EditorTab): { defaultPath: string; preferExt: string } {
+  if (tab.kind === "file" && tab.filePath) {
+    const fileName = tab.filePath.split(/[\\/]/).pop() || "";
+    const dotIdx = fileName.lastIndexOf(".");
+    const ext = dotIdx > 0 && dotIdx < fileName.length - 1 ? fileName.slice(dotIdx + 1) : "*";
+    return { defaultPath: tab.filePath, preferExt: ext };
+  }
+
+  if (tab.kind === "note") {
+    const safeTitle =
+      (tab.title || "Note").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "Note";
+    const baseName = safeTitle.replace(/\.(txt|md|markdown)$/i, "");
+    return { defaultPath: `${baseName}.md`, preferExt: "md" };
+  }
+
+  const hasMd =
+    /^#{1,6}\s+\S/m.test(tab.content) ||
+    /^\s*[-*+]\s+\[[ xX]\]\s/m.test(tab.content) ||
+    /^```/m.test(tab.content) ||
+    /^>\s+\S/m.test(tab.content) ||
+    /^\|.+\|\s*\r?\n\|[\s:-]+\|/m.test(tab.content) ||
+    /\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]]+\]\([^)]+\)/.test(tab.content);
+  const preferExt: "md" | "txt" = hasMd ? "md" : "txt";
+  const baseName = tab.title.replace(/\.(txt|md|markdown)$/i, "");
+  return { defaultPath: `${baseName}.${preferExt}`, preferExt };
+}
+
 interface WorkspaceState {
   tabs: EditorTab[];
   activeTabId: string | null;
@@ -61,7 +88,9 @@ interface WorkspaceState {
   updateTabContent: (tabId: string, content: string) => void;
   syncNoteTabContent: (noteId: string, title: string, content: string) => void;
   saveTabById: (tabId: string) => Promise<boolean>;
+  saveTabAs: (tabId: string) => Promise<boolean>;
   saveActiveTab: () => Promise<void>;
+  saveActiveTabAs: () => Promise<void>;
   requestCloseTab: (tabId: string) => void;
   cancelCloseTab: () => void;
   closeTab: (tabId: string) => void;
@@ -534,21 +563,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   saveTabById: async (tabId) => {
     const active = get().tabs.find((t) => t.id === tabId);
-    if (!active || active.kind === "diff" || active.kind === "note") return true;
+    if (
+      !active ||
+      active.kind === "diff" ||
+      active.kind === "note" ||
+      active.kind === "image" ||
+      active.kind === "pdf"
+    ) {
+      return true;
+    }
 
     let targetPath = active.filePath;
     if (!targetPath) {
-      const hasMd =
-        /^#{1,6}\s+\S/m.test(active.content) ||
-        /^\s*[-*+]\s+\[[ xX]\]\s/m.test(active.content) ||
-        /^```/m.test(active.content) ||
-        /^>\s+\S/m.test(active.content) ||
-        /^\|.+\|\s*\r?\n\|[\s:-]+\|/m.test(active.content) ||
-        /\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]]+\]\([^)]+\)/.test(active.content);
-      const preferExt: "md" | "txt" = hasMd ? "md" : "txt";
-      const baseName = active.title.replace(/\.(txt|md|markdown)$/i, "");
-      targetPath = await tauriApi.pickSavePath(`${baseName}.${preferExt}`, preferExt);
+      const { defaultPath, preferExt } = getDefaultSaveTarget(active);
+      targetPath = await tauriApi.pickSavePath(defaultPath, preferExt);
       if (!targetPath) return false;
+    }
+
+    const pendingShadow = shadowTimers.get(active.id);
+    if (pendingShadow) {
+      window.clearTimeout(pendingShadow);
+      shadowTimers.delete(active.id);
     }
 
     const res = await tauriApi.saveFile(
@@ -559,6 +594,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       active.lineEnding
     );
     const fileName = targetPath.split(/[\\/]/).pop() || active.title;
+    const targetKey = normalizePathKey(targetPath);
     const updated: EditorTab = {
       ...active,
       kind: "file",
@@ -570,10 +606,101 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       diskBlake3: res.diskBlake3,
     };
 
+    const duplicateIds = get()
+      .tabs.filter(
+        (t) =>
+          t.id !== active.id &&
+          t.kind === "file" &&
+          normalizePathKey(t.filePath) === targetKey
+      )
+      .map((t) => t.id);
+
     set({
-      tabs: get().tabs.map((t) => (t.id === active.id ? updated : t)),
+      tabs: get()
+        .tabs.filter((t) => !duplicateIds.includes(t.id))
+        .map((t) => (t.id === active.id ? updated : t)),
     });
-    tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
+    if (isTauriRuntime()) {
+      for (const dupId of duplicateIds) {
+        tauriApi.deleteTabMeta(dupId).catch(() => {});
+      }
+      tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
+    }
+    return true;
+  },
+
+  saveTabAs: async (tabId) => {
+    const active = get().tabs.find((t) => t.id === tabId);
+    if (
+      !active ||
+      active.kind === "diff" ||
+      active.kind === "image" ||
+      active.kind === "pdf"
+    ) {
+      return false;
+    }
+
+    const { defaultPath, preferExt } = getDefaultSaveTarget(active);
+    const targetPath = await tauriApi.pickSavePath(defaultPath, preferExt);
+    if (!targetPath) return false;
+
+    if (active.kind === "note") {
+      await tauriApi.saveFile(
+        active.id,
+        targetPath,
+        active.content,
+        active.encoding,
+        active.lineEnding
+      );
+      return true;
+    }
+
+    const pendingShadow = shadowTimers.get(active.id);
+    if (pendingShadow) {
+      window.clearTimeout(pendingShadow);
+      shadowTimers.delete(active.id);
+    }
+
+    const res = await tauriApi.saveFile(
+      active.id,
+      targetPath,
+      active.content,
+      active.encoding,
+      active.lineEnding
+    );
+    const fileName = targetPath.split(/[\\/]/).pop() || active.title;
+    const targetKey = normalizePathKey(targetPath);
+    const updated: EditorTab = {
+      ...active,
+      kind: "file",
+      filePath: targetPath,
+      title: fileName,
+      isDirty: false,
+      externalChanged: false,
+      diskMtime: res.diskMtime,
+      diskBlake3: res.diskBlake3,
+    };
+
+    const duplicateIds = get()
+      .tabs.filter(
+        (t) =>
+          t.id !== active.id &&
+          t.kind === "file" &&
+          normalizePathKey(t.filePath) === targetKey
+      )
+      .map((t) => t.id);
+
+    set({
+      tabs: get()
+        .tabs.filter((t) => !duplicateIds.includes(t.id))
+        .map((t) => (t.id === active.id ? updated : t)),
+    });
+    if (isTauriRuntime()) {
+      for (const dupId of duplicateIds) {
+        tauriApi.deleteTabMeta(dupId).catch(() => {});
+      }
+      tauriApi.saveTabMeta(toTabMeta(updated)).catch(() => {});
+    }
     return true;
   },
 
@@ -587,6 +714,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return;
     }
     await get().saveTabById(activeId);
+  },
+
+  saveActiveTabAs: async () => {
+    const activeId = get().activeTabId;
+    if (!activeId) return;
+    await get().saveTabAs(activeId);
   },
 
   requestCloseTab: (tabId) => {

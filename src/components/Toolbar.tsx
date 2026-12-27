@@ -7,6 +7,7 @@ import {
   PanelRight,
   Quote,
   Redo2,
+  Save,
   Search,
   Table,
   Undo2,
@@ -14,6 +15,28 @@ import {
 import { executeCommand } from "@/commands/registry";
 import { editorActions } from "@/editor/editorActions";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
+
+function SaveAsIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M11.5 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10.2a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V11.5" />
+      <path d="M7 21v-7a1 1 0 0 1 1-1h3.5" />
+      <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+      <path d="M17.5 14v7" />
+      <path d="M14 17.5h7" />
+    </svg>
+  );
+}
 
 function MarkdownIcon() {
   return (
@@ -47,6 +70,33 @@ export function Toolbar() {
 
   const active = tabs.find((t) => t.id === activeTabId);
   const isWysiwyg = active?.viewMode === "wysiwyg" && !active.isLargeFile;
+  const canSave = Boolean(
+    active &&
+      active.kind !== "image" &&
+      active.kind !== "pdf" &&
+      active.kind !== "note"
+  );
+  const canSaveAs = Boolean(
+    active &&
+      active.kind !== "image" &&
+      active.kind !== "pdf" &&
+      active.kind !== "diff"
+  );
+  const hasUnsaved = Boolean(canSave && active?.isDirty);
+
+  const saveTitle =
+    active?.kind === "note"
+      ? "便签已自动保存"
+      : !canSave
+      ? "当前文件不支持保存"
+      : "保存 (Ctrl+S)";
+
+  const saveAsTitle =
+    active?.kind === "note"
+      ? "导出便签另存为... (Ctrl+Shift+S)"
+      : !canSaveAs
+      ? "当前标签不支持另存为"
+      : "另存为... (Ctrl+Shift+S)";
 
   return (
     <div className="toolbar">
@@ -64,6 +114,22 @@ export function Toolbar() {
           title="打开文件 (Ctrl+O)"
         >
           <FolderOpen size={13} />
+        </button>
+        <button
+          className={`tb-btn ${hasUnsaved ? "has-dot" : ""}`}
+          onClick={() => void executeCommand("file.save")}
+          disabled={!canSave}
+          title={saveTitle}
+        >
+          <Save size={13} />
+        </button>
+        <button
+          className="tb-btn"
+          onClick={() => void executeCommand("file.saveAs")}
+          disabled={!canSaveAs}
+          title={saveAsTitle}
+        >
+          <SaveAsIcon />
         </button>
       </div>
 

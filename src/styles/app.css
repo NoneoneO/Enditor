@@ -259,6 +259,30 @@ body,
   color: var(--accent-active-fg);
 }
 
+.tb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tb-btn:disabled:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+.tb-btn.has-dot {
+  position: relative;
+}
+
+.tb-btn.has-dot::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  background: var(--accent-signal);
+}
+
 /* Main Three-Column Area */
 .main-body {
   display: flex;

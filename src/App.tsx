@@ -51,6 +51,7 @@ export function App() {
     updateTabContent,
     saveTabById,
     saveActiveTab,
+    saveActiveTabAs,
     requestCloseTab,
     cancelCloseTab,
     closeTab,
@@ -109,6 +110,12 @@ export function App() {
       category: "文件",
       label: "保存当前文件",
       run: () => saveActiveTab(),
+    });
+    registerCommand({
+      id: "file.saveAs",
+      category: "文件",
+      label: "另存为...",
+      run: () => saveActiveTabAs(),
     });
     registerCommand({
       id: "tab.closeActive",

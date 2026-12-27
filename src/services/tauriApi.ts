@@ -187,14 +187,22 @@ export const tauriApi = {
 
   pickSavePath: async (
     defaultPath?: string,
-    preferExt?: "txt" | "md"
+    preferExt?: string
   ): Promise<string | null> => {
     if (!isTauriRuntime()) return null;
+    const normalizedExt = preferExt?.replace(/^\./, "").toLowerCase();
     const filters =
-      preferExt === "md"
+      normalizedExt === "*"
+        ? [{ name: "所有文件", extensions: ["*"] }]
+        : normalizedExt === "md" || normalizedExt === "markdown"
         ? [
             { name: "Markdown 文档", extensions: ["md", "markdown"] },
             { name: "纯文本文件", extensions: ["txt"] },
+            { name: "所有文件", extensions: ["*"] },
+          ]
+        : normalizedExt && normalizedExt !== "txt"
+        ? [
+            { name: `${normalizedExt.toUpperCase()} 文件`, extensions: [normalizedExt] },
             { name: "所有文件", extensions: ["*"] },
           ]
         : [
